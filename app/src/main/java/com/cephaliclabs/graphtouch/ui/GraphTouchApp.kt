@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import android.view.View
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -34,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -54,6 +56,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun GraphTouchApp() {
     val context = LocalContext.current
+    val view = LocalView.current
 
     var accessState by rememberSaveable {
         mutableStateOf(
@@ -68,11 +71,19 @@ fun GraphTouchApp() {
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
+        val wasDenied = accessState == CameraAccessState.DENIED
         accessState = CameraAccessPolicy.afterPermissionResult(granted)
-        feedbackMessage = if (granted) {
-            null
+        if (granted) {
+            feedbackMessage = null
+        } else if (wasDenied) {
+            val message = "Camera permission was denied again."
+            val alreadyShown = feedbackMessage == message
+            feedbackMessage = message
+            if (alreadyShown) {
+                view.announceStatusMessage(message)
+            }
         } else {
-            "Camera permission is still denied. You can try again or open app settings to allow Camera."
+            feedbackMessage = null
         }
     }
 
@@ -109,10 +120,16 @@ fun GraphTouchApp() {
         selectedMode = mode
         if (context.hasCameraPermission()) {
             accessState = CameraAccessState.GRANTED
-            feedbackMessage = if (alreadySelected) {
-                "${mode.title} is already selected. No camera preview or dot detection is active yet."
+            if (alreadySelected) {
+                val message =
+                    "${mode.title} is already selected. No camera preview or dot detection is active yet."
+                val alreadyShown = feedbackMessage == message
+                feedbackMessage = message
+                if (alreadyShown) {
+                    view.announceStatusMessage(message)
+                }
             } else {
-                null
+                feedbackMessage = null
             }
         } else {
             feedbackMessage = null
@@ -260,3 +277,8 @@ private fun Context.hasCameraPermission(): Boolean =
         this,
         Manifest.permission.CAMERA,
     ) == PackageManager.PERMISSION_GRANTED
+
+@Suppress("DEPRECATION")
+private fun View.announceStatusMessage(message: String) {
+    announceForAccessibility(message)
+}
