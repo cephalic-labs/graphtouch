@@ -5,11 +5,12 @@ students checking physical ink dots plotted on a printed A4 graph worksheet. A r
 a stand looks down at the page, checks that the sheet is framed and clear, reads the newly
 added ink dot, and speaks feedback with local Android TextToSpeech.
 
-The current milestone is **Phase 01 — installable offline shell**. The project contract and
-worksheet geometry live in [AGENTS.md](AGENTS.md) and
+The current milestone is **Phase 02 — Grid 01 geometry locked with JVM tests**. The Phase 01
+shell is complete and its on-device launch/smoke test remains pending a phone. The project
+contract and worksheet geometry live in [AGENTS.md](AGENTS.md) and
 [docs/geometry.md](docs/geometry.md).
 
-## What exists in Phase 01
+## What exists so far
 
 - Single Android application module (`namespace` and `applicationId`:
   `com.cephaliclabs.graphtouch`) with minSdk 26, compile/target SDK 36, Kotlin DSL, and a
@@ -24,11 +25,17 @@ worksheet geometry live in [AGENTS.md](AGENTS.md) and
   using `org.opencv.objdetect.ArucoDetector`.
 - Pure Kotlin package boundaries for `geometry`, `camera`, `exercise`, and `speech`, kept
   separate from Android/OpenCV/Compose code.
+- Phase 02 Grid 01 geometry in pure Kotlin: `PageMm`, `GraphPoint`, `GridIntersection`, and
+  `GridClassification` (`OnIntersection`, `BetweenIntersections`, `Outside`), reversible
+  page/grid conversions, marker centre and 16-corner lookup, configurable classification
+  with a provisional 4 mm radial tolerance (bounded below half grid pitch), nonfinite
+  rejection, safe handling of extreme finite coordinates, and JVM tests covering all 99
+  intersections (16 geometry tests plus 9 camera policy tests).
 - No `INTERNET` permission, no backend, no accounts, no analytics, and no test-key or
   camera-capture packaging.
 
 Live CameraX preview, rectification, ink detection, and speech feedback arrive in later
-phases; Phase 01 does not pretend to read dots or show a camera feed.
+phases; the current shell does not pretend to read dots or show a camera feed.
 
 ## Requirements
 
@@ -96,7 +103,7 @@ resolve from the official Google Maven and Maven Central repositories.
 
 ```text
 app/src/main/java/com/cephaliclabs/graphtouch/
-├── geometry/   Grid 01 constants (pure Kotlin; transforms and classification in Phase 02)
+├── geometry/   Grid 01 models, conversions, marker lookup, and classification (pure Kotlin)
 ├── vision/     Local OpenCV initialisation and ArUco smoke probe
 ├── camera/     Pure Kotlin camera permission policy
 ├── exercise/   Exercise mode definitions
