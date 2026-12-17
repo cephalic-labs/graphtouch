@@ -1,9 +1,7 @@
 package com.cephaliclabs.graphtouch.ui
 
 import android.Manifest
-import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -32,18 +30,15 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -59,7 +54,6 @@ import kotlinx.coroutines.withContext
 @Composable
 fun GraphTouchApp() {
     val context = LocalContext.current
-    val activity = remember(context) { context.findActivity() }
 
     var accessState by rememberSaveable {
         mutableStateOf(
@@ -69,36 +63,31 @@ fun GraphTouchApp() {
         )
     }
     var selectedMode by rememberSaveable { mutableStateOf<ExerciseMode?>(null) }
+    var feedbackMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        val canAskAgain = activity != null &&
-            ActivityCompat.shouldShowRequestPermissionRationale(
-                activity,
-                Manifest.permission.CAMERA,
-            )
-        accessState = CameraAccessPolicy.afterPermissionResult(
-            granted = granted,
-            canAskAgain = canAskAgain,
-        )
+        accessState = CameraAccessPolicy.afterPermissionResult(granted)
+        feedbackMessage = if (granted) {
+            null
+        } else {
+            "Camera permission is still denied. You can try again or open app settings to allow Camera."
+        }
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, context, activity) {
+    DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 val granted = context.hasCameraPermission()
-                val canAskAgain = activity != null &&
-                    ActivityCompat.shouldShowRequestPermissionRationale(
-                        activity,
-                        Manifest.permission.CAMERA,
-                    )
                 accessState = CameraAccessPolicy.afterResume(
                     current = accessState,
                     granted = granted,
-                    canAskAgain = canAskAgain,
                 )
+                if (granted) {
+                    feedbackMessage = null
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -108,7 +97,7 @@ fun GraphTouchApp() {
     }
 
     val openCvState by produceState<OpenCvState>(
-        initialValue = OpenCvState.Initializing,
+        initialValue = OpenCvRuntime.state,
     ) {
         value = withContext(Dispatchers.IO) {
             OpenCvRuntime.initialize()
@@ -116,13 +105,20 @@ fun GraphTouchApp() {
     }
 
     val selectMode: (ExerciseMode) -> Unit = { mode ->
+        val alreadySelected = selectedMode == mode
         selectedMode = mode
-        when {
-            context.hasCameraPermission() -> {
-                accessState = CameraAccessState.GRANTED
+        if (context.hasCameraPermission()) {
+            accessState = CameraAccessState.GRANTED
+            feedbackMessage = if (alreadySelected) {
+                "${mode.title} is already selected. No camera preview or dot detection is active yet."
+            } else {
+                null
             }
-            accessState == CameraAccessState.DENIED_PERMANENTLY -> Unit
-            else -> permissionLauncher.launch(Manifest.permission.CAMERA)
+        } else {
+            feedbackMessage = null
+            // Always allow the system request to run again: a dismissed dialog,
+            // "Ask every time", and a blocked prompt must not become a dead end.
+            permissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
@@ -136,13 +132,14 @@ fun GraphTouchApp() {
         context.startActivity(intent)
     }
 
-    val statusText = buildString {
+    val accessStatusText = buildString {
         append(CameraAccessPolicy.statusMessage(accessState))
         selectedMode?.let { mode ->
             append("\nSelected action: ${mode.title}.")
         }
-        append("\n")
-        append(openCvState.accessibleMessage)
+        feedbackMessage?.let { feedback ->
+            append("\n$feedback")
+        }
     }
 
     Scaffold(
@@ -192,9 +189,9 @@ fun GraphTouchApp() {
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 64.dp),
-                    border = BorderStroke(2.dp, Color.White),
+                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = Color.White,
+                        contentColor = MaterialTheme.colorScheme.onBackground,
                     ),
                 ) {
                     Text(
@@ -203,15 +200,15 @@ fun GraphTouchApp() {
                     )
                 }
 
-                if (CameraAccessPolicy.requiresSettingsAction(accessState)) {
+                if (CameraAccessPolicy.shouldOfferSettingsRecovery(accessState)) {
                     Button(
                         onClick = openAppSettings,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 64.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = Color.Black,
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary,
                         ),
                     ) {
                         Text(
@@ -239,7 +236,14 @@ fun GraphTouchApp() {
                         modifier = Modifier.semantics { heading() },
                     )
                     Text(
-                        text = statusText,
+                        text = accessStatusText,
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                    )
+                    Text(
+                        text = openCvState.accessibleMessage,
                         style = MaterialTheme.typography.bodyLarge,
                         modifier = Modifier.semantics {
                             liveRegion = LiveRegionMode.Polite
@@ -256,10 +260,3 @@ private fun Context.hasCameraPermission(): Boolean =
         this,
         Manifest.permission.CAMERA,
     ) == PackageManager.PERMISSION_GRANTED
-
-private tailrec fun Context.findActivity(): Activity? =
-    when (this) {
-        is Activity -> this
-        is ContextWrapper -> baseContext.findActivity()
-        else -> null
-    }

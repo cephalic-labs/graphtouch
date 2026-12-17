@@ -3,42 +3,37 @@ package com.cephaliclabs.graphtouch.camera
 enum class CameraAccessState {
     NOT_REQUESTED,
     GRANTED,
-    DENIED_CAN_ASK_AGAIN,
-    DENIED_PERMANENTLY,
+    DENIED,
 }
 
 /**
  * Pure Kotlin policy for camera permission UI state.
  *
  * Platform permission checks feed events into this policy so transitions remain testable
- * without Android framework dependencies.
+ * without Android framework dependencies. A denial never becomes a dead end: the user can
+ * always retry the system request and is also offered app-settings recovery, because
+ * shouldShowRequestPermissionRationale cannot reliably distinguish a dismissed dialog,
+ * "Ask every time", and a permanent denial.
  */
 object CameraAccessPolicy {
     fun afterInitialCheck(granted: Boolean): CameraAccessState =
         if (granted) CameraAccessState.GRANTED else CameraAccessState.NOT_REQUESTED
 
-    fun afterPermissionResult(granted: Boolean, canAskAgain: Boolean): CameraAccessState =
-        when {
-            granted -> CameraAccessState.GRANTED
-            canAskAgain -> CameraAccessState.DENIED_CAN_ASK_AGAIN
-            else -> CameraAccessState.DENIED_PERMANENTLY
-        }
+    fun afterPermissionResult(granted: Boolean): CameraAccessState =
+        if (granted) CameraAccessState.GRANTED else CameraAccessState.DENIED
 
     fun afterResume(
         current: CameraAccessState,
         granted: Boolean,
-        canAskAgain: Boolean,
     ): CameraAccessState =
         when {
             granted -> CameraAccessState.GRANTED
             current == CameraAccessState.NOT_REQUESTED -> CameraAccessState.NOT_REQUESTED
-            current == CameraAccessState.GRANTED -> CameraAccessState.NOT_REQUESTED
-            canAskAgain -> CameraAccessState.DENIED_CAN_ASK_AGAIN
-            else -> CameraAccessState.DENIED_PERMANENTLY
+            else -> CameraAccessState.DENIED
         }
 
-    fun requiresSettingsAction(state: CameraAccessState): Boolean =
-        state == CameraAccessState.DENIED_PERMANENTLY
+    fun shouldOfferSettingsRecovery(state: CameraAccessState): Boolean =
+        state == CameraAccessState.DENIED
 
     fun statusMessage(state: CameraAccessState): String =
         when (state) {
@@ -46,9 +41,7 @@ object CameraAccessPolicy {
                 "Camera access has not been requested yet. Choose an action to continue."
             CameraAccessState.GRANTED ->
                 "Camera permission granted. No camera preview or dot detection is active yet."
-            CameraAccessState.DENIED_CAN_ASK_AGAIN ->
-                "Camera access is needed to inspect the page. You can allow it when prompted."
-            CameraAccessState.DENIED_PERMANENTLY ->
-                "Camera access is blocked. Open GraphTouch settings and allow Camera, then return."
+            CameraAccessState.DENIED ->
+                "Camera access is denied. Choose an action to try again, or open app settings to allow Camera."
         }
 }

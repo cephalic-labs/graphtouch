@@ -19,19 +19,40 @@ class CameraAccessPolicyTest {
     }
 
     @Test
-    fun permissionResultDistinguishesRetryableAndPermanentDenial() {
+    fun permissionResultMapsGrantedAndDenied() {
         assertEquals(
             CameraAccessState.GRANTED,
-            CameraAccessPolicy.afterPermissionResult(granted = true, canAskAgain = false),
+            CameraAccessPolicy.afterPermissionResult(granted = true),
         )
         assertEquals(
-            CameraAccessState.DENIED_CAN_ASK_AGAIN,
-            CameraAccessPolicy.afterPermissionResult(granted = false, canAskAgain = true),
+            CameraAccessState.DENIED,
+            CameraAccessPolicy.afterPermissionResult(granted = false),
         )
+    }
+
+    @Test
+    fun dismissedFirstPromptRemainsRetryableAndOffersSettings() {
+        val afterDismiss = CameraAccessPolicy.afterPermissionResult(granted = false)
+        assertEquals(CameraAccessState.DENIED, afterDismiss)
         assertEquals(
-            CameraAccessState.DENIED_PERMANENTLY,
-            CameraAccessPolicy.afterPermissionResult(granted = false, canAskAgain = false),
+            CameraAccessState.DENIED,
+            CameraAccessPolicy.afterResume(
+                current = afterDismiss,
+                granted = false,
+            ),
         )
+        assertTrue(CameraAccessPolicy.shouldOfferSettingsRecovery(afterDismiss))
+    }
+
+    @Test
+    fun returningFromSettingsWithAskEveryTimeDoesNotLockUserOut() {
+        val afterAskEveryTime = CameraAccessPolicy.afterResume(
+            current = CameraAccessState.DENIED,
+            granted = false,
+        )
+        assertEquals(CameraAccessState.DENIED, afterAskEveryTime)
+        assertTrue(CameraAccessPolicy.shouldOfferSettingsRecovery(afterAskEveryTime))
+        assertTrue(CameraAccessPolicy.statusMessage(afterAskEveryTime).contains("try again"))
     }
 
     @Test
@@ -41,27 +62,6 @@ class CameraAccessPolicyTest {
             CameraAccessPolicy.afterResume(
                 current = CameraAccessState.NOT_REQUESTED,
                 granted = false,
-                canAskAgain = false,
-            ),
-        )
-    }
-
-    @Test
-    fun resumeHandlesDenialBecomingPermanent() {
-        assertEquals(
-            CameraAccessState.DENIED_CAN_ASK_AGAIN,
-            CameraAccessPolicy.afterResume(
-                current = CameraAccessState.DENIED_CAN_ASK_AGAIN,
-                granted = false,
-                canAskAgain = true,
-            ),
-        )
-        assertEquals(
-            CameraAccessState.DENIED_PERMANENTLY,
-            CameraAccessPolicy.afterResume(
-                current = CameraAccessState.DENIED_CAN_ASK_AGAIN,
-                granted = false,
-                canAskAgain = false,
             ),
         )
     }
@@ -71,38 +71,32 @@ class CameraAccessPolicyTest {
         assertEquals(
             CameraAccessState.GRANTED,
             CameraAccessPolicy.afterResume(
-                current = CameraAccessState.DENIED_PERMANENTLY,
+                current = CameraAccessState.DENIED,
                 granted = true,
-                canAskAgain = false,
             ),
         )
     }
 
     @Test
-    fun revokedPermissionReturnsToRequestableState() {
-        assertEquals(
-            CameraAccessState.NOT_REQUESTED,
-            CameraAccessPolicy.afterResume(
-                current = CameraAccessState.GRANTED,
-                granted = false,
-                canAskAgain = false,
-            ),
+    fun revokedPermissionBecomesDeniedWithRecovery() {
+        val revoked = CameraAccessPolicy.afterResume(
+            current = CameraAccessState.GRANTED,
+            granted = false,
         )
+        assertEquals(CameraAccessState.DENIED, revoked)
+        assertTrue(CameraAccessPolicy.shouldOfferSettingsRecovery(revoked))
     }
 
     @Test
-    fun onlyPermanentDenialRequiresSettingsAction() {
-        assertFalse(CameraAccessPolicy.requiresSettingsAction(CameraAccessState.NOT_REQUESTED))
-        assertFalse(CameraAccessPolicy.requiresSettingsAction(CameraAccessState.GRANTED))
+    fun settingsRecoveryIsOfferedForDeniedStateOnly() {
         assertFalse(
-            CameraAccessPolicy.requiresSettingsAction(
-                CameraAccessState.DENIED_CAN_ASK_AGAIN,
-            ),
+            CameraAccessPolicy.shouldOfferSettingsRecovery(CameraAccessState.NOT_REQUESTED),
+        )
+        assertFalse(
+            CameraAccessPolicy.shouldOfferSettingsRecovery(CameraAccessState.GRANTED),
         )
         assertTrue(
-            CameraAccessPolicy.requiresSettingsAction(
-                CameraAccessState.DENIED_PERMANENTLY,
-            ),
+            CameraAccessPolicy.shouldOfferSettingsRecovery(CameraAccessState.DENIED),
         )
     }
 
@@ -111,5 +105,8 @@ class CameraAccessPolicyTest {
         val messages = CameraAccessState.entries.map(CameraAccessPolicy::statusMessage)
         assertEquals(CameraAccessState.entries.size, messages.toSet().size)
         assertTrue(messages.all { it.isNotBlank() })
+        assertTrue(
+            CameraAccessPolicy.statusMessage(CameraAccessState.DENIED).contains("settings"),
+        )
     }
 }
