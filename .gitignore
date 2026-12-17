@@ -1,0 +1,16 @@
+# Local and machine-specific files
+local.properties
+.gradle/
+build/
+**/build/
+.kotlin/
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+*.jks
+*.keystore
+
+# Session-provided prompt sheet is not part of the app
+GraphTouch-Agent-Prompts.md
