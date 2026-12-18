@@ -60,7 +60,7 @@
 | JDK used | Amazon Corretto `21.0.13.1` (`javac 21.0.13.1`) | Session-local, outside repository |
 | Android SDK used | Platform `36` (rev 2), Build-Tools `36.0.0`, Platform-Tools `37.0.3` | Session-local, outside repository; selected via `ANDROID_HOME`, no `local.properties` in repo |
 | Gradle | Checked-in wrapper uses Gradle `8.13` | Wrapper distribution cached locally from official distribution zip while `services.gradle.org` HEAD check was timing out |
-| Devices | Physical phone `23122PCD1I` (`db67b538`), Android 16 / API 36 **not attached** during Phase 06 host session (`adb devices` empty); API 30 emulator image was abandoned | Phone previously passed full synthetic instrumentation `tests="24" failures="0" errors="0" skipped="2"`; Phase 06 voice/TalkBack live checks and physical retests pending |
+| Devices | Physical phone `23122PCD1I` (`db67b538`), Android 16 / API 36 **not attached** at turn end (`adb devices` empty) | Phone previously passed full synthetic instrumentation `tests="24" failures="0" errors="0" skipped="2"`; Phase 06 voice/TalkBack live checks and physical retests pending |
 
 ### Pinned app dependencies (`gradle/libs.versions.toml`)
 
@@ -139,9 +139,9 @@ The smoke probe generates `DICT_4X4_50` tag `0` into a white quiet-zone canvas a
 ### Built artifact (rebuilt after Phase 06)
 
 - **APK path**: `app/build/outputs/apk/debug/app-debug.apk`
-- **Size**: `206,762,311` bytes
-- **SHA-256**: `7fcf092f1c752ffcde41efddf64a5743f2f427552be9b5c7a2413c67e31817a6`
-- **Version**: `versionCode = 9`, `versionName = "0.6.4-phase06"`
+- **Size**: `206,778,695` bytes
+- **SHA-256**: `664dd094be923d5661adcd4d052537a597ffda2d446d956a48909a2f0b481c3f`
+- **Version**: `versionCode = 10`, `versionName = "0.6.5-phase06"`
 - **Signing**: debug-signed (APK Signature Scheme v2 verified), not a release evaluation APK
 - **AndroidTest APK**: `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`
 - **Permissions verified after rebuild**: only `android.permission.CAMERA` plus AndroidX signature-level `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`; no `INTERNET` or `ACCESS_NETWORK_STATE`; no PDFs/test-key/assets packaged.
@@ -487,24 +487,29 @@ specification.
     - Command: `ANDROID_SERIAL=db67b538 adb devices -l`
     - Outcome: no devices attached (`adb: device 'db67b538' not found`). Initial Phase 06 implementation was therefore verified only on host.
 
-25. **`0.6.4-phase06` zoom controls, corner-message fix, live rectifier robustness**
+25. **`0.6.5-phase06` pinch-to-zoom implementation**
+    - User feedback: zoom should behave like a camera app via pinch gesture rather than only buttons, with blind-user accessibility in mind.
+    - Added continuous two-finger pinch zoom directly on the live camera preview (`detectTransformGestures` overlay, CameraX `CameraControl.setZoomRatio` with ratio updates); `LiveCameraSession.zoomBy(scaleFactor)` now tracks current/min/max zoom optimistically for smooth pinch gestures, with `zoomIn`/`zoomOut`/`resetZoom` reusing the same path. Kept large **Zoom out / Zoom in / Reset zoom** buttons as TalkBack/one-handed fallback, visible `Camera zoom: N.Nx` status, and preview semantics description `Camera preview. Pinch with two fingers to zoom camera.`; zoom changes re-arm framing guidance.
+    - Outcome: **97 JVM tests, 0 failures**; lint 0 errors, 10 warnings, 3 hints; APK `versionCode=10`, `versionName=0.6.5-phase06`, size `206,778,695` bytes, SHA-256 `664dd094be923d5661adcd4d052537a597ffda2d446d956a48909a2f0b481c3f`; permissions only `CAMERA` + AndroidX internal; hidden Android SDK/JDK toolchain had to be re-provisioned after `/tmp` cleanup. Phone `db67b538` was not attached at install time (`adb devices` empty / waiting for device), so `0.6.5` is built but **not yet installed**; reinstall once phone reconnects.
+
+26. **`0.6.4-phase06` zoom controls, corner-message fix, live rectifier robustness**
     - Live logs on `0.6.3` (`GraphTouchCamera`) showed repeated rectification failures: `Insufficient inliers: total=14 perMarker={0=4,1=4,2=4,3=2} requiredPerMarker=4` and intermittent `Missing required Grid 01 marker IDs` for different corners, while the page was visible in preview. The old `FramingCue.CentrePage` fallback therefore told the user to centre an already-visible page. User requested camera zoom controls for clearer vision.
     - Fixes: added accessible **Zoom out / Zoom in / Reset zoom** controls (60+ dp) with visible `Camera zoom: N.Nx` status and `CameraControl.setZoomRatio` with 1.3× steps, zoom-state observation and cleanup in `LiveCameraSession`; changed unknown/partial corner framing cue from "Centre the page under the camera." to `I cannot clearly see all four page corners. Keep the whole page inside the camera view, hold steady, and adjust zoom if needed.`; visibility blocked cue uses the same neutral wording; added live 4-marker detector tuning (subpixel corner refinement, adaptive threshold range, perimeter range) and live-only RANSAC threshold 2.4 mm while keeping strict four-marker validation and still-rectifier defaults.
     - Outcome: **97 JVM tests, 0 failures**; lint 0 errors, 10 warnings, 3 hints; APK `versionCode=9`, `versionName=0.6.4-phase06`, size `206,762,311` bytes, SHA-256 `7fcf092f1c752ffcde41efddf64a5743f2f427552be9b5c7a2413c67e31817a6`; permissions only `CAMERA` + AndroidX internal; no PDFs/test-key/assets; installed and launched on `db67b538` with fresh logcat for retest.
 
-26. **`0.6.3-phase06` hand-detection/visibility fix after user retest**
+27. **`0.6.3-phase06` hand-detection/visibility fix after user retest**
     - User reported `0.6.2-phase06` still waited after drawing, then said the hand was hiding after the hand was removed, and gave no dot feedback.
     - Root cause: `0.6.2` treated any post-baseline `rectificationFailure` (missing markers with known orientation) as `handActive`, so a page that was not fully visible after the hand left stayed in the 10-second hand-hiding wait forever and dot scoring stayed suspended. UI also suppressed uncertain feedback for a full 10 s even when the hand was no longer covering the page.
     - Fix: `handActive` now only means `status.largeForeground == true` (known hand/object covering the page, 10 s hint). Missing-marker visibility failure is a separate 4 s `VISIBILITY_BLOCKED` grace with a neutral `I cannot see the whole page. If your hand is clear, centre the page under the camera and keep all four corners visible. No reset is needed.` cue. When markers return, grace resets immediately so the dot is scored without waiting. Uncertain timing remains independent; manual Check now resets its timer and speaks immediately. Added debug logging for rectification failure/orientation/framing cue and voice-grace state for the next live test.
     - Outcome: **97 JVM tests, 0 failures**; lint 0 errors, 10 warnings; APK `versionCode=8`, `versionName=0.6.3-phase06`, size `206,762,311` bytes, SHA-256 `1f601e5a7140ece1aeb0bd9b4041790a023f698379f07979c5b7d5272c9b0cb8`; installed on `db67b538`, logcat cleared and app launched for retest.
 
-27. **Live phone retest logs and `0.6.2-phase06` hand-grace/alignment fix**
+28. **Live phone retest logs and `0.6.2-phase06` hand-grace/alignment fix**
     - User tested `0.6.1-phase06` live while host watched `adb logcat` (`GraphTouchCamera`). Logs showed accurate accepted dots at `(1.99,-2.97)`, `(-2.01,3.99)`, `(-2.01,-0.97)`, `(-1.00,1.99)`, hand/palm covering page (`largeFg=true`) recovering without reset, and one registration reset around `14:40:14` where raw-profile `corrX` dropped to `~0.5` while sharp.
     - User requested: keep "centre the page" guidance silent while the hand is drawing; wait up to 10 s for drawing, then say the hand is hiding the page; if the page remains unclear after hand removal, say the page is not clear. User also flagged that blind students cannot reliably count exact grid squares from the origin without live guidance; this is recorded as the next accessibility design issue (pen/pointer live guidance in Phase 07, separate from ink-only measurement).
     - Fixes: `LivePageRegistration` returns to illumination-resistant dark-line curvature profiles with subpixel correlation/bilinear translation; new pure `LiveInteractionGrace` delays hand/unclear speech (10 s hand hint, 18 s page-after-hand hint, 10 s unclear hint); UI suppresses alignment/framing and uncertain/tracking-lost chatter while hand/occlusion is active, exposes waiting status, resets grace on accepted dot/page ready/reset/restart, and speaks clarity/framing cues only after the hand clears.
     - Outcome: **96 JVM tests, 0 failures**; lint 0 errors, 10 warnings; APK `versionCode=7`, `versionName=0.6.2-phase06`, size `206,762,311` bytes, SHA-256 `eef5b99241a12df6a97af37e592e596b8a33742ebe27610dc16f56db657ebeb7`; permissions only `CAMERA` + AndroidX internal; no PDFs/test-key/assets; installed on phone `db67b538` (`versionCode=7`, `0.6.2-phase06`). Live retest pending.
 
-28. **Phone logcat from user live test and `0.6.1-phase06` fix verification**
+29. **Phone logcat from user live test and `0.6.1-phase06` fix verification**
     - User installed `0.6.0-phase06`, tested live, and reported looping "centre the page" voice, repeated speech with no stop, coordinates read but unclear next action.
     - Host logcat (`adb logcat -d -s GraphTouchCamera:V`) showed accepted dots at graph `(2.98, 1.99)` and `(-1.00, 3.98)`, followed by alternating `MISREGISTERED_FRAME` / `BROAD_CHANGE` frames and repeated `TrackingLost` events with small shifts such as `(0,1)` corr `(0.979,0.900)`. Root cause: live alignment was integer-only and InkDetector rejected residual subpixel registration; one-frame registration failures emitted repeated safety speech; alignment cues could repeat and interrupt exercise speech.
     - Fixes: raw-profile subpixel correlation + bilinear translation in `LivePageRegistration`; `LiveSessionConfig.registrationLostConfirmFrames = 2`, default `maxTrackingLostFrames = 8`; controller silent hold on transient registration jitter; one-shot alignment dedupe (`onAlignmentCue`/`onAlignmentClear`); alignment suppressed while `SpeechOutput.isSpeaking` and 5 s post-meaningful gap; TTS `UtteranceProgressListener`; clearer guided wording (`Move ..., then place a new dot on ..., Do not erase your first mark.`); Repeat/Pause/Resume moved below voice guidance card.
@@ -537,7 +542,7 @@ specification.
 - Real physical blank-worksheet + one-dot photo pair passed `LocalRealInkPairTest` (`tests="1" failures="0" errors="0" skipped="0"`): `OneDot` at `(84.9784, 68.4483)` mm, graph `(-1.0011, 4.0026)`, classification `OnIntersection(-1,4)`, radial error `0.0560 mm`. Photos were supplied outside Git, loaded from app-local `ink-pairs/`, and local copies removed afterward.
 - App shell cold launch and home screen were previously verified on this phone; TalkBack on device and physical 100 mm print-bar calibration remain pending.
 - **Phase 05 live camera**: rear preview `1440×1080`, analysis `1280×960`, Y-plane stride/rotation path verified with `PageReady`/`DotAccepted` logs; user also tested live drawing and reported occlusion-reset/multi-dot behavior; occlusion/NEEDS_RESET and subpixel jitter fixes built and installed; user chose Option A (strict 4-marker validation, voice framing in Phase 06, 1–2 covered markers never reset). Final live retest pending.
-- **Phase 06 voice/framing**: user tested live across `0.6.0`–`0.6.3`. `0.6.4-phase06` adds accessible camera zoom controls, removes the false "Centre the page under the camera" message for partial/unknown corner detection, and adds live marker-detector/rectification tuning. Installed and launched on `db67b538` with cleared logs for retest. TalkBack routing, offline-voice retry, zoom framing check, rotated/missing-marker cues, and final guided/free verification still need physical confirmation.
+- **Phase 06 voice/framing**: user tested live across `0.6.0`–`0.6.4`. `0.6.5-phase06` adds continuous two-finger pinch zoom on the camera preview while retaining accessible zoom buttons, plus the neutral missing-corners framing cue and live marker-detector tuning from `0.6.4`. Phone was not attached when `0.6.5` finished building, so it is **not yet installed**; physical phone verification of pinch zoom, TalkBack fallback buttons, framing cues, and final guided/free flow still pending.
 
 ### 5.3 User Observations
 
