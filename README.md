@@ -5,10 +5,11 @@ students checking physical ink dots plotted on a printed A4 graph worksheet. A r
 a stand looks down at the page, checks that the sheet is framed and clear, reads the newly
 added ink dot, and speaks feedback with local Android TextToSpeech.
 
-The current milestone is **Phase 02 — Grid 01 geometry locked with JVM tests**. The Phase 01
-shell is complete and its on-device launch/smoke test remains pending a phone. The project
-contract and worksheet geometry live in [AGENTS.md](AGENTS.md) and
-[docs/geometry.md](docs/geometry.md).
+The current milestone is **Phase 03 — single-photo rectification with Grid 01 validation**.
+The Phase 01 shell and Phase 02 geometry are complete; Phase 03 rectifies clean worksheet
+fixtures on an API 30 emulator, while physical phone camera tests remain pending. The project
+contract and worksheet geometry live in [AGENTS.md](AGENTS.md),
+[docs/geometry.md](docs/geometry.md), and [docs/rectification.md](docs/rectification.md).
 
 ## What exists so far
 
@@ -31,11 +32,20 @@ contract and worksheet geometry live in [AGENTS.md](AGENTS.md) and
   with a provisional 4 mm radial tolerance (bounded below half grid pitch), nonfinite
   rejection, safe handling of extreme finite coordinates, and JVM tests covering all 99
   intersections (16 geometry tests plus 9 camera policy tests).
-- No `INTERNET` permission, no backend, no accounts, no analytics, and no test-key or
-  camera-capture packaging.
+- Phase 03 still-frame rectification using actual OpenCV 5.1.0 bindings: upright grayscale
+  conversion once, `DICT_4X4_50` Grid 01 marker detection, 16-corner image-pixel-to-page-mm
+  RANSAC homography with explicit validation/failure reasons, canonical `840 × 1188`
+  grayscale page at `4 px/mm`, and a debug-only rectified preview drawn on a separate display
+  copy. Instrumentation fixtures cover 90/180/270° rotations, perspective skew, missing tag,
+  duplicate ID, rotation metadata, mirror preprocessing, and input/validation failures; clean
+  fixtures measured ≤`0.18 mm` maximum recovery error (target ≤`2 mm`).
+- No `INTERNET` permission, no backend, no accounts, no analytics, no test-key packaging,
+  and no real camera-capture packaging.
 
-Live CameraX preview, rectification, ink detection, and speech feedback arrive in later
-phases; the current shell does not pretend to read dots or show a camera feed.
+Live CameraX preview, physical ink detection, and speech feedback arrive in later phases; the
+app does not pretend to read dots or show a camera feed yet. Phase 03 worksheet fixtures are
+rendered locally from the original worksheet only by `tools/render_fixtures.sh` and are
+packaged into the instrumentation test APK, never the main APK or test key.
 
 ## Requirements
 
@@ -70,7 +80,8 @@ Compile the instrumentation test APK (works without a device):
 ./gradlew :app:assembleDebugAndroidTest
 ```
 
-Run the OpenCV tag-0 device smoke test on a connected/authorized device or emulator:
+Run the device instrumentation suite on a connected/authorized device or emulator (OpenCV
+tag-0 smoke test, Phase 03 rectification fixtures, and debug preview test):
 
 ```bash
 ./gradlew :app:connectedDebugAndroidTest
@@ -104,7 +115,7 @@ resolve from the official Google Maven and Maven Central repositories.
 ```text
 app/src/main/java/com/cephaliclabs/graphtouch/
 ├── geometry/   Grid 01 models, conversions, marker lookup, and classification (pure Kotlin)
-├── vision/     Local OpenCV initialisation and ArUco smoke probe
+├── vision/     OpenCV initialisation, marker detection, homography rectification, canonical page
 ├── camera/     Pure Kotlin camera permission policy
 ├── exercise/   Exercise mode definitions
 ├── speech/     Speech package placeholder (local TTS adapter in Phase 06)
