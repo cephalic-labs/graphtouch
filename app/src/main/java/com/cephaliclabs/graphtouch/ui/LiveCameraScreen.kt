@@ -1,10 +1,12 @@
 package com.cephaliclabs.graphtouch.ui
 
 import android.graphics.Color as AndroidColor
+import android.view.View
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,28 +26,36 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.cephaliclabs.graphtouch.camera.FramingCue
 import com.cephaliclabs.graphtouch.camera.LiveCameraSession
 import com.cephaliclabs.graphtouch.camera.LiveFrameStatus
 import com.cephaliclabs.graphtouch.camera.LiveSessionEvent
 import com.cephaliclabs.graphtouch.camera.LiveSessionState
 import com.cephaliclabs.graphtouch.camera.ObservedDot
+import com.cephaliclabs.graphtouch.exercise.ExerciseLogic
 import com.cephaliclabs.graphtouch.exercise.ExerciseMode
 import com.cephaliclabs.graphtouch.geometry.GridClassification
+import com.cephaliclabs.graphtouch.speech.AlignmentCuePolicy
+import com.cephaliclabs.graphtouch.speech.AndroidAccessibleSpeechOutput
+import com.cephaliclabs.graphtouch.speech.ExerciseVoiceSession
+import com.cephaliclabs.graphtouch.speech.SpeechController
+import com.cephaliclabs.graphtouch.speech.SpeechEngineStatus
+import com.cephaliclabs.graphtouch.speech.SpeechSubmission
 import com.cephaliclabs.graphtouch.vision.OpenCvState
 
 @Composable
@@ -55,6 +65,7 @@ fun LiveCameraScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val sessionRef = remember { arrayOfNulls<LiveCameraSession>(1) }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
@@ -64,8 +75,57 @@ fun LiveCameraScreen(
     var lastEventText by remember { mutableStateOf<String?>(null) }
     var cameraError by remember { mutableStateOf<String?>(null) }
     var showResetConfirmation by remember { mutableStateOf(false) }
+    var baselineActive by remember { mutableStateOf(false) }
+
+    var speechStatus by remember {
+        mutableStateOf<SpeechEngineStatus>(SpeechEngineStatus.Initializing)
+    }
+    val speechOutput = remember(context) {
+        AndroidAccessibleSpeechOutput(
+            context = context,
+            announceForTalkBack = { text -> view.announceCue(text) },
+            onStatusChanged = { status -> speechStatus = status },
+        )
+    }
+    val speechController = remember(speechOutput) { SpeechController(speechOutput) }
+    val voiceSession = remember(mode, speechController) {
+        ExerciseVoiceSession(mode = mode, speech = speechController)
+    }
+
+    var spokenText by remember { mutableStateOf<String?>(null) }
+    var exerciseState by remember { mutableStateOf(ExerciseLogic.initial(mode)) }
+    var isPaused by remember { mutableStateOf(false) }
+    var canRepeat by remember { mutableStateOf(false) }
+    var lastCueSpoken by remember { mutableStateOf(false) }
+
+    val syncVoiceUi: () -> Unit = {
+        spokenText = voiceSession.lastDisplayedText
+        exerciseState = voiceSession.exerciseState
+        isPaused = voiceSession.isPaused
+        canRepeat = voiceSession.canRepeat
+        speechStatus = voiceSession.speechStatus
+    }
+    val recordSubmission: (SpeechSubmission) -> Unit = { submission ->
+        syncVoiceUi()
+        if (!submission.suppressed) {
+            lastCueSpoken = submission.spoken
+        }
+    }
 
     val openCvReady = openCvState is OpenCvState.Ready
+
+    DisposableEffect(speechController) {
+        onDispose {
+            speechController.shutdown()
+        }
+    }
+
+    LaunchedEffect(speechStatus) {
+        if (speechStatus is SpeechEngineStatus.Ready && !lastCueSpoken) {
+            val replay = voiceSession.repeatLast()
+            recordSubmission(replay)
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -92,40 +152,111 @@ fun LiveCameraScreen(
                     sessionState = newState
                     frameStatus = status
                     cameraError = null
+                    val nowNanos = System.nanoTime()
+                    var handledMeaningful = false
                     events.forEach { event ->
                         when (event) {
                             is LiveSessionEvent.PageReady -> {
+                                handledMeaningful = true
+                                baselineActive = true
                                 lastEventText = "Page ready. You can write one new dot."
+                                recordSubmission(
+                                    voiceSession.onPageReady(event.frameId, nowNanos),
+                                )
                             }
                             is LiveSessionEvent.DotAccepted -> {
+                                handledMeaningful = true
                                 lastDot = event.dot
                                 lastEventText = "New dot accepted."
+                                recordSubmission(
+                                    voiceSession.onDotAccepted(
+                                        event.frameId,
+                                        event.dot,
+                                        nowNanos,
+                                    ),
+                                )
                             }
                             is LiveSessionEvent.Uncertain -> {
+                                handledMeaningful = true
                                 lastEventText = "Uncertain: ${event.reason}"
+                                recordSubmission(
+                                    voiceSession.onUncertain(event.frameId, nowNanos),
+                                )
                             }
                             is LiveSessionEvent.TrackingLost -> {
+                                handledMeaningful = true
                                 lastEventText = "Tracking lost: ${event.reason}"
+                                val cue = status?.framingCue
+                                val orientationCue = if (
+                                    cue is FramingCue.RotateUpright ||
+                                    cue is FramingCue.CentrePage
+                                ) {
+                                    cue
+                                } else {
+                                    null
+                                }
+                                recordSubmission(
+                                    voiceSession.onTrackingLost(
+                                        event.frameId,
+                                        orientationCue,
+                                        nowNanos,
+                                    ),
+                                )
                             }
                             is LiveSessionEvent.ResetRequired -> {
+                                handledMeaningful = true
                                 lastEventText = event.reason
+                                recordSubmission(
+                                    voiceSession.onResetRequired(event.frameId, nowNanos),
+                                )
                             }
                             is LiveSessionEvent.BaselineReset -> {
+                                handledMeaningful = true
+                                baselineActive = false
                                 lastDot = null
                                 frameStatus = null
                                 lastEventText = "Baseline reset. Existing marks are now background; show a clear sheet."
+                                recordSubmission(
+                                    voiceSession.onBaselineReset(event.generation, nowNanos),
+                                )
                             }
                             is LiveSessionEvent.CameraRestarted -> {
+                                handledMeaningful = true
+                                baselineActive = false
                                 lastDot = null
                                 frameStatus = null
                                 lastEventText = "Camera restarted (${event.reason}). Baseline cleared."
+                                recordSubmission(
+                                    voiceSession.onCameraRestarted(
+                                        event.generation,
+                                        nowNanos,
+                                    ),
+                                )
                             }
                             is LiveSessionEvent.CheckNowNoInk -> {
+                                handledMeaningful = true
                                 lastEventText = "Check now: no new ink found."
+                                recordSubmission(
+                                    voiceSession.onCheckNowNoInk(event.frameId, nowNanos),
+                                )
                             }
                             is LiveSessionEvent.CheckNowNotSafe -> {
+                                handledMeaningful = true
                                 lastEventText = "Check now: ${event.reason}"
+                                recordSubmission(
+                                    voiceSession.onCheckNowNotSafe(event.frameId, nowNanos),
+                                )
                             }
+                        }
+                    }
+                    if (!handledMeaningful) {
+                        val cue = AlignmentCuePolicy.cueText(
+                            status = status,
+                            state = newState,
+                            baselineActive = baselineActive,
+                        )
+                        if (cue != null) {
+                            recordSubmission(voiceSession.onAlignmentCue(cue, nowNanos))
                         }
                     }
                 },
@@ -151,7 +282,7 @@ fun LiveCameraScreen(
     if (showResetConfirmation) {
         AlertDialog(
             onDismissRequest = { showResetConfirmation = false },
-            title = { Text("Reset baseline?") },
+            title = { Text("Start a new sheet?") },
             text = {
                 Text(
                     "Existing ink marks on the sheet will become part of the new background " +
@@ -197,9 +328,47 @@ fun LiveCameraScreen(
                     modifier = Modifier.semantics { heading() },
                 )
                 Text(
-                    text = "Mode: ${mode.title}",
+                    text = "${mode.sessionLabel} · ${mode.title}",
                     style = MaterialTheme.typography.titleMedium,
                 )
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Voice guidance",
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        text = spokenText ?: "No spoken message yet. Keep the sheet visible under the camera.",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    Text(
+                        text = if (mode == ExerciseMode.START_PRACTICE) {
+                            "Target: ${ExerciseLogic.targetVisibleText(exerciseState)}" +
+                                if (exerciseState.targetReached) " · Correct" else ""
+                        } else {
+                            "No target · checking any new dot"
+                        },
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    if (isPaused) {
+                        Text(
+                            text = "Voice is paused. Automatic feedback will stay silent until you resume.",
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                }
             }
 
             if (!openCvReady) {
@@ -271,16 +440,13 @@ fun LiveCameraScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "Status",
+                            text = "Camera and session status",
                             style = MaterialTheme.typography.titleLarge,
                             modifier = Modifier.semantics { heading() },
                         )
                         Text(
                             text = statusText,
                             style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.semantics {
-                                liveRegion = LiveRegionMode.Polite
-                            },
                         )
                         lastDot?.let { dot ->
                             Text(
@@ -290,28 +456,47 @@ fun LiveCameraScreen(
                         }
                     }
                 }
+            }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Button(
                     onClick = {
-                        lastEventText = "Checking current view..."
-                        sessionRef[0]?.requestCheckNow()
+                        val submission = voiceSession.repeatLast()
+                        recordSubmission(submission)
+                        if (submission.suppressed) {
+                            lastEventText = "Nothing to repeat yet."
+                        }
                     },
-                    enabled = cameraError == null && openCvReady,
+                    enabled = canRepeat,
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .weight(1f)
                         .heightIn(min = 56.dp),
                 ) {
                     Text(
-                        text = "Check now",
+                        text = "Repeat",
                         style = MaterialTheme.typography.titleLarge,
                     )
                 }
 
                 OutlinedButton(
-                    onClick = { showResetConfirmation = true },
-                    enabled = cameraError == null && openCvReady,
+                    onClick = {
+                        if (isPaused) {
+                            voiceSession.resume()
+                            val submission = voiceSession.repeatLast()
+                            recordSubmission(submission)
+                            isPaused = voiceSession.isPaused
+                            lastEventText = "Voice resumed."
+                        } else {
+                            voiceSession.pause()
+                            syncVoiceUi()
+                            lastEventText = "Voice paused."
+                        }
+                    },
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .weight(1f)
                         .heightIn(min = 56.dp),
                     border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
                     colors = ButtonDefaults.outlinedButtonColors(
@@ -319,9 +504,222 @@ fun LiveCameraScreen(
                     ),
                 ) {
                     Text(
-                        text = "New sheet / Reset baseline",
+                        text = if (isPaused) "Resume voice" else "Pause voice",
                         style = MaterialTheme.typography.titleLarge,
                     )
+                }
+            }
+
+            if (mode == ExerciseMode.START_PRACTICE) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "Target controls",
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    recordSubmission(
+                                        voiceSession.adjustTarget(
+                                            -1,
+                                            0,
+                                            System.nanoTime(),
+                                        ),
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 56.dp),
+                                border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.onBackground,
+                                ),
+                            ) {
+                                Text("Target left", style = MaterialTheme.typography.titleMedium)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    recordSubmission(
+                                        voiceSession.adjustTarget(
+                                            1,
+                                            0,
+                                            System.nanoTime(),
+                                        ),
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 56.dp),
+                                border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.onBackground,
+                                ),
+                            ) {
+                                Text("Target right", style = MaterialTheme.typography.titleMedium)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    recordSubmission(
+                                        voiceSession.adjustTarget(
+                                            0,
+                                            1,
+                                            System.nanoTime(),
+                                        ),
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 56.dp),
+                                border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.onBackground,
+                                ),
+                            ) {
+                                Text("Target up", style = MaterialTheme.typography.titleMedium)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    recordSubmission(
+                                        voiceSession.adjustTarget(
+                                            0,
+                                            -1,
+                                            System.nanoTime(),
+                                        ),
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 56.dp),
+                                border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.onBackground,
+                                ),
+                            ) {
+                                Text("Target down", style = MaterialTheme.typography.titleMedium)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                recordSubmission(
+                                    voiceSession.setDirectionsEnabled(
+                                        !exerciseState.directionsEnabled,
+                                        System.nanoTime(),
+                                    ),
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp),
+                            border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.onBackground,
+                            ),
+                        ) {
+                            Text(
+                                text = if (exerciseState.directionsEnabled) {
+                                    "Movement directions: on"
+                                } else {
+                                    "Movement directions: off"
+                                },
+                                style = MaterialTheme.typography.titleLarge,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = {
+                    lastEventText = "Checking current view..."
+                    sessionRef[0]?.requestCheckNow()
+                },
+                enabled = cameraError == null && openCvReady,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp),
+            ) {
+                Text(
+                    text = "Check now",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            }
+
+            OutlinedButton(
+                onClick = { showResetConfirmation = true },
+                enabled = cameraError == null && openCvReady,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp),
+                border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.onBackground,
+                ),
+            ) {
+                Text(
+                    text = "New sheet / Reset baseline",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Voice status",
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        text = speechStatus.visibleMessage,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    if (
+                        speechStatus is SpeechEngineStatus.Unavailable ||
+                        speechStatus is SpeechEngineStatus.OfflineVoiceMissing
+                    ) {
+                        Button(
+                            onClick = {
+                                lastCueSpoken = false
+                                speechStatus = SpeechEngineStatus.Initializing
+                                speechOutput.retry()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp),
+                        ) {
+                            Text(
+                                text = "Retry voice",
+                                style = MaterialTheme.typography.titleLarge,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -342,6 +740,11 @@ fun LiveCameraScreen(
             }
         }
     }
+}
+
+@Suppress("DEPRECATION")
+private fun View.announceCue(message: String) {
+    announceForAccessibility(message)
 }
 
 private fun stateMessage(state: LiveSessionState): String = when (state) {
