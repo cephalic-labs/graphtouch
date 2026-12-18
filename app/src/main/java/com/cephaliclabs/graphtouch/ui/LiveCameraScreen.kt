@@ -1,9 +1,12 @@
 package com.cephaliclabs.graphtouch.ui
 
+import android.content.pm.ApplicationInfo
 import android.graphics.Color as AndroidColor
+import android.os.SystemClock
 import android.view.View
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +38,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -52,6 +58,8 @@ import com.cephaliclabs.graphtouch.camera.LiveFrameStatus
 import com.cephaliclabs.graphtouch.camera.LiveSessionEvent
 import com.cephaliclabs.graphtouch.camera.LiveSessionState
 import com.cephaliclabs.graphtouch.camera.ObservedDot
+import com.cephaliclabs.graphtouch.camera.PenObservation
+import com.cephaliclabs.graphtouch.camera.PenObservationState
 import com.cephaliclabs.graphtouch.exercise.ExerciseLogic
 import com.cephaliclabs.graphtouch.exercise.ExerciseMode
 import com.cephaliclabs.graphtouch.geometry.GridClassification
@@ -63,6 +71,8 @@ import com.cephaliclabs.graphtouch.speech.SpeechController
 import com.cephaliclabs.graphtouch.speech.SpeechEngineStatus
 import com.cephaliclabs.graphtouch.speech.SpeechSubmission
 import com.cephaliclabs.graphtouch.vision.OpenCvState
+import kotlinx.coroutines.delay
+import kotlin.math.min
 
 @Composable
 fun LiveCameraScreen(
@@ -89,6 +99,13 @@ fun LiveCameraScreen(
     var previousSessionState by remember { mutableStateOf(LiveSessionState.SEARCHING) }
     var previousVisibilityBlocked by remember { mutableStateOf(false) }
     val interactionGrace = remember { LiveInteractionGrace() }
+    val debugBuild = remember {
+        (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    }
+    var penTrackingEnabled by remember { mutableStateOf(false) }
+    var penObservation by remember { mutableStateOf<PenObservation?>(null) }
+    var penUpdateRateHz by remember { mutableStateOf(0.0) }
+    var lastPenObservationAtNanos by remember { mutableStateOf(0L) }
 
     var speechStatus by remember {
         mutableStateOf<SpeechEngineStatus>(SpeechEngineStatus.Initializing)
@@ -139,10 +156,33 @@ fun LiveCameraScreen(
         }
     }
 
+    LaunchedEffect(penTrackingEnabled, penObservation) {
+        if (penTrackingEnabled) {
+            val current = penObservation
+            if (current != null && current.imageLocation != null) {
+                delay(1_000)
+                if (penObservation == current) {
+                    penObservation = current.copy(
+                        state = PenObservationState.STALE,
+                        reason = "no fresh pen observation",
+                        imageLocation = null,
+                        pageMm = null,
+                        geometrySource = null,
+                        geometryAgeNanos = null,
+                        geometryUncertaintyMm = null,
+                    )
+                }
+            }
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 sessionRef[0]?.onHostStopped("App backgrounded")
+                penObservation = null
+                penUpdateRateHz = 0.0
+                lastPenObservationAtNanos = 0L
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -349,6 +389,20 @@ fun LiveCameraScreen(
                     minZoomRatio = minRatio
                     maxZoomRatio = maxRatio
                 },
+                onPenObservation = { observation ->
+                    val now = SystemClock.elapsedRealtimeNanos()
+                    val previous = lastPenObservationAtNanos
+                    if (previous > 0L && now > previous) {
+                        val instant = 1_000_000_000.0 / (now - previous)
+                        penUpdateRateHz = if (penUpdateRateHz <= 0.0) {
+                            instant
+                        } else {
+                            0.8 * penUpdateRateHz + 0.2 * instant
+                        }
+                    }
+                    lastPenObservationAtNanos = now
+                    penObservation = observation
+                },
             )
             sessionRef[0] = session
             preview.post {
@@ -545,6 +599,36 @@ fun LiveCameraScreen(
                                     }
                                 },
                         )
+                        if (debugBuild && penTrackingEnabled) {
+                            val observation = penObservation
+                            val location = observation?.imageLocation
+                            if (observation != null &&
+                                location != null &&
+                                observation.uprightImageWidth > 0 &&
+                                observation.uprightImageHeight > 0
+                            ) {
+                                Canvas(modifier = Modifier.matchParentSize()) {
+                                    val imageWidth = observation.uprightImageWidth.toFloat()
+                                    val imageHeight = observation.uprightImageHeight.toFloat()
+                                    val scale = min(
+                                        size.width / imageWidth,
+                                        size.height / imageHeight,
+                                    )
+                                    val offsetX = (size.width - imageWidth * scale) / 2f
+                                    val offsetY = (size.height - imageHeight * scale) / 2f
+                                    val center = Offset(
+                                        offsetX + location.x.toFloat() * scale,
+                                        offsetY + location.y.toFloat() * scale,
+                                    )
+                                    drawCircle(
+                                        color = Color(0xFF00E676),
+                                        radius = 12.dp.toPx(),
+                                        center = center,
+                                        style = Stroke(width = 3.dp.toPx()),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -633,6 +717,99 @@ fun LiveCameraScreen(
                                 text = compactDotText(dot),
                                 style = MaterialTheme.typography.bodyLarge,
                             )
+                        }
+                    }
+                }
+
+                if (debugBuild) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "Debug pen-band tracking (no guidance)",
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    val next = !penTrackingEnabled
+                                    penTrackingEnabled = next
+                                    penObservation = null
+                                    penUpdateRateHz = 0.0
+                                    lastPenObservationAtNanos = 0L
+                                    sessionRef[0]?.setPenTrackingEnabled(next)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp),
+                                border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.onBackground,
+                                ),
+                            ) {
+                                Text(
+                                    text = if (penTrackingEnabled) {
+                                        "Disable pen tracking"
+                                    } else {
+                                        "Enable pen tracking"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                            }
+                            if (penTrackingEnabled) {
+                                val observation = penObservation
+                                Text(
+                                    text = "State: ${observation?.state?.name ?: "WAITING"} · " +
+                                        "update rate ${"%.1f".format(penUpdateRateHz)} Hz",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                observation?.reason?.let { reason ->
+                                    Text(
+                                        text = "Reason: $reason",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                }
+                                val location = observation?.imageLocation
+                                Text(
+                                    text = if (location != null) {
+                                        "Band image px: (${"%.1f".format(location.x)}, " +
+                                            "${"%.1f".format(location.y)}) · stride " +
+                                            "${observation.quality.sampleStride}"
+                                    } else {
+                                        "Band image px: none"
+                                    },
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                val page = observation?.pageMm
+                                Text(
+                                    text = if (page != null) {
+                                        "Band page mm: (${"%.1f".format(page.x)}, " +
+                                            "${"%.1f".format(page.y)})"
+                                    } else {
+                                        "Band page mm: unavailable"
+                                    },
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                val source = observation?.geometrySource
+                                Text(
+                                    text = if (source != null) {
+                                        "Transform: ${source.name} · age " +
+                                            "${observation?.geometryAgeNanos?.div(1_000_000L) ?: 0} ms · " +
+                                            "±${"%.2f".format(observation?.geometryUncertaintyMm ?: 0.0)} mm"
+                                    } else {
+                                        "Transform: none"
+                                    },
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                            }
                         }
                     }
                 }

@@ -21,6 +21,8 @@ class LiveFrameTimingTest {
         rectificationMs: Long = 3L,
         registrationMs: Long = 4L,
         inkMs: Long = 5L,
+        penMs: Long = 0L,
+        penTrackingEnabled: Boolean = false,
         rectificationFailed: Boolean = false,
         registrationFailed: Boolean = false,
     ) = LiveFrameTimingSample(
@@ -33,6 +35,8 @@ class LiveFrameTimingTest {
         inkDetectionNanos = inkMs * ms,
         dispatchStartElapsedNanos = (entryMs + dispatchStartOffsetMs) * ms,
         dispatchEndElapsedNanos = (entryMs + dispatchEndOffsetMs) * ms,
+        penObservationNanos = penMs * ms,
+        penTrackingEnabled = penTrackingEnabled,
         rectificationFailed = rectificationFailed,
         registrationFailed = registrationFailed,
     )
@@ -138,6 +142,52 @@ class LiveFrameTimingTest {
         assertTrue(line.contains("cameraTs=compatible:0/incompatible:11"))
         assertTrue(line.contains("cameraToDispatchMs=n/a"))
         assertTrue(line.contains("entryToDispatchMs=10.00/10.00"))
+    }
+
+    @Test
+    fun penObservationCountsTimingAndUsableGapsAreAggregated() {
+        val aggregator = LiveFrameTimingAggregator(summaryIntervalNanos = 1_000_000_000L)
+        var summary: LiveFrameTimingSummary? = null
+        for (index in 0..10) {
+            val entryMs = 100L + index * 100L
+            val state = when (index) {
+                3 -> PenObservationState.MISSING
+                4 -> PenObservationState.AMBIGUOUS
+                5 -> PenObservationState.UNCALIBRATED
+                6 -> PenObservationState.STALE
+                else -> PenObservationState.USABLE
+            }
+            aggregator.recordPenObservation(
+                PenObservation(
+                    frameId = (index + 1).toLong(),
+                    generation = 1L,
+                    timestampNanos = entryMs * ms,
+                    state = state,
+                    reason = "test",
+                ),
+            )
+            summary = aggregator.record(
+                sample(
+                    frameId = (index + 1).toLong(),
+                    entryMs = entryMs,
+                    penMs = 7L,
+                    penTrackingEnabled = true,
+                ),
+            ) ?: summary
+        }
+        assertNotNull(summary)
+        val actual = summary!!
+        assertTrue(actual.penTrackingEnabled)
+        assertEquals(7.0, actual.penObservationP50Ms, 1e-9)
+        assertEquals(7.0, actual.penObservationP95Ms, 1e-9)
+        assertEquals(7, actual.penCounts.usable)
+        assertEquals(1, actual.penCounts.missing)
+        assertEquals(1, actual.penCounts.ambiguous)
+        assertEquals(1, actual.penCounts.uncalibrated)
+        assertEquals(1, actual.penCounts.stale)
+        assertEquals(100.0, actual.penUsableGapP50Ms!!, 1e-9)
+        assertTrue(actual.toLogLine().contains("penFlag=on"))
+        assertTrue(actual.toLogLine().contains("penUsableGapMs=100.00/100.00/100.00"))
     }
 
     @Test

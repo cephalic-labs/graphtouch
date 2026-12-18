@@ -40,6 +40,11 @@ class LiveFrameAnalyzer(
     private val inspectionConfig: LiveFrameInspectionConfig = LiveFrameInspectionConfig(),
     private val sessionConfig: LiveSessionConfig = LiveSessionConfig(),
     private val debugLogging: Boolean = false,
+    private val debugPenTrackingEnabled: Boolean = false,
+    private val penDetectionConfig: PenDetectionConfig = PenDetectionConfig(),
+    private val penGeometryConfig: PenGeometryConfig = PenGeometryConfig(),
+    private val penMotionConfig: PenMotionConfig = PenMotionConfig(),
+    private val onPenObservation: (PenObservation) -> Unit = {},
     private val onUpdate: (LiveSessionState, List<LiveSessionEvent>, LiveFrameStatus) -> Unit,
 ) : ImageAnalysis.Analyzer {
     private val controller = LiveSessionController(sessionConfig)
@@ -52,12 +57,21 @@ class LiveFrameAnalyzer(
     private var loggedFirstFrame = false
     private val timingAggregator =
         if (debugLogging) LiveFrameTimingAggregator() else null
+    private val penEngine = PenObservationEngine(
+        detectionConfig = penDetectionConfig,
+        geometryConfig = penGeometryConfig,
+        motionConfig = penMotionConfig,
+    )
+    @Volatile
+    private var penTrackingEnabled = debugPenTrackingEnabled
 
     private class FrameTimingState {
         var markerDetectionNanos: Long = 0L
         var rectificationNanos: Long = 0L
         var registrationNanos: Long = 0L
         var inkDetectionNanos: Long = 0L
+        var penObservationNanos: Long = 0L
+        var penTrackingEnabled: Boolean = false
         var rectificationFailed: Boolean = false
         var registrationFailed: Boolean = false
     }
@@ -69,11 +83,14 @@ class LiveFrameAnalyzer(
         }
         val frameId = ++frameCounter
         val entryElapsedNanos =
-            if (debugLogging) SystemClock.elapsedRealtimeNanos() else 0L
+            if (debugLogging || penTrackingEnabled) SystemClock.elapsedRealtimeNanos() else 0L
         val cameraTimestampNanos = image.imageInfo.timestamp
         val timing = if (debugLogging) FrameTimingState() else null
+        var colorFrame: OwnedColorSampleFrame? = null
+        var colorFailureReason: String? = null
         val frame: OwnedGrayFrame? = try {
-            val plane = image.planes.firstOrNull() ?: error("Image has no Y plane")
+            val planes = image.planes
+            val plane = planes.firstOrNull() ?: error("Image has no Y plane")
             val crop = image.cropRect
             val rotationDegrees = image.imageInfo.rotationDegrees
             if (debugLogging && !loggedFirstFrame) {
@@ -84,6 +101,38 @@ class LiveFrameAnalyzer(
                         "pixelStride=${plane.pixelStride} rotation=$rotationDegrees format=${image.format}",
                 )
                 loggedFirstFrame = true
+            }
+            if (penTrackingEnabled) {
+                colorFrame = try {
+                    if (planes.size < 3) {
+                        error("Expected 3 YUV planes, got ${planes.size}")
+                    }
+                    val uPlane = planes[1]
+                    val vPlane = planes[2]
+                    YuvColorFrameCopier.copyDownsampledFrame(
+                        frameId = frameId,
+                        cameraTimestampNanos = cameraTimestampNanos,
+                        arrivalElapsedNanos = entryElapsedNanos,
+                        yBuffer = plane.buffer,
+                        yRowStride = plane.rowStride,
+                        yPixelStride = plane.pixelStride,
+                        uBuffer = uPlane.buffer,
+                        uRowStride = uPlane.rowStride,
+                        uPixelStride = uPlane.pixelStride,
+                        vBuffer = vPlane.buffer,
+                        vRowStride = vPlane.rowStride,
+                        vPixelStride = vPlane.pixelStride,
+                        cropLeft = crop.left,
+                        cropTop = crop.top,
+                        cropWidth = crop.width(),
+                        cropHeight = crop.height(),
+                        rotationDegrees = rotationDegrees,
+                    )
+                } catch (error: Throwable) {
+                    colorFailureReason =
+                        "colour frame copy failed: ${error.message ?: error.javaClass.simpleName}"
+                    null
+                }
             }
             YPlaneFrameCopier.copyYPlane(
                 frameId = frameId,
@@ -100,6 +149,22 @@ class LiveFrameAnalyzer(
         } catch (error: Throwable) {
             if (active) {
                 timing?.rectificationFailed = true
+                if (penTrackingEnabled) {
+                    emitPenObservation(
+                        frameId = frameId,
+                        arrivalElapsedNanos = entryElapsedNanos,
+                        cameraTimestampNanos = cameraTimestampNanos,
+                        colorFrame = colorFrame,
+                        colorFailureReason = colorFailureReason,
+                        uprightWidth = colorFrame?.uprightWidth ?: 0,
+                        uprightHeight = colorFrame?.uprightHeight ?: 0,
+                        rotationDegrees = colorFrame?.rotationDegrees ?: 0,
+                        orientationUpright = null,
+                        freshGeometry = null,
+                        visibleMarkers = emptyList(),
+                        timing = timing,
+                    )
+                }
                 dispatchResult(
                     frameId = frameId,
                     state = controller.state,
@@ -119,8 +184,25 @@ class LiveFrameAnalyzer(
             image.close()
         }
         if (frame != null && active) {
-            processFrame(frame, entryElapsedNanos, cameraTimestampNanos, timing)
+            processFrame(
+                frame = frame,
+                entryElapsedNanos = entryElapsedNanos,
+                cameraTimestampNanos = cameraTimestampNanos,
+                timing = timing,
+                colorFrame = colorFrame,
+                colorFailureReason = colorFailureReason,
+            )
         }
+    }
+
+    fun setPenTrackingEnabledInternal(enabled: Boolean) {
+        if (penTrackingEnabled == enabled) return
+        penTrackingEnabled = enabled
+        penEngine.reset()
+    }
+
+    fun invalidatePenGeometryInternal() {
+        penEngine.invalidateGeometry()
     }
 
     fun requestCheckNowInternal() {
@@ -131,6 +213,7 @@ class LiveFrameAnalyzer(
         baselinePage = null
         baselineSmoothedPage = null
         previousPage = null
+        penEngine.invalidateGeometry()
         val events = controller.resetBaseline(reason)
         timingAggregator?.recordEvents(events)
         return SessionUpdate(controller.state, events, null)
@@ -140,6 +223,7 @@ class LiveFrameAnalyzer(
         baselinePage = null
         baselineSmoothedPage = null
         previousPage = null
+        penEngine.reset()
         val events = controller.onCameraRestart(reason)
         timingAggregator?.recordEvents(events)
         return SessionUpdate(controller.state, events, null)
@@ -150,6 +234,7 @@ class LiveFrameAnalyzer(
         baselinePage = null
         baselineSmoothedPage = null
         previousPage = null
+        penEngine.reset()
     }
 
     private fun processFrame(
@@ -157,12 +242,30 @@ class LiveFrameAnalyzer(
         entryElapsedNanos: Long,
         cameraTimestampNanos: Long,
         timing: FrameTimingState?,
+        colorFrame: OwnedColorSampleFrame?,
+        colorFailureReason: String?,
     ) {
         val generation = controller.generation
         val frameMat = try {
             ownedFrameToMat(frame)
         } catch (error: Throwable) {
             timing?.rectificationFailed = true
+            if (penTrackingEnabled) {
+                emitPenObservation(
+                    frameId = frame.frameId,
+                    arrivalElapsedNanos = entryElapsedNanos,
+                    cameraTimestampNanos = cameraTimestampNanos,
+                    colorFrame = colorFrame,
+                    colorFailureReason = colorFailureReason,
+                    uprightWidth = colorFrame?.uprightWidth ?: frame.uprightWidth,
+                    uprightHeight = colorFrame?.uprightHeight ?: frame.uprightHeight,
+                    rotationDegrees = frame.rotationDegrees,
+                    orientationUpright = null,
+                    freshGeometry = null,
+                    visibleMarkers = emptyList(),
+                    timing = timing,
+                )
+            }
             dispatchResult(
                 frameId = frame.frameId,
                 state = controller.state,
@@ -212,6 +315,27 @@ class LiveFrameAnalyzer(
             val pageOrientation = FramingGuidance.orientationOf(framingMarkers)
             val framingCue = FramingGuidance.cueFor(framingMarkers)
                 ?: FramingCue.CornersNotClear
+            if (penTrackingEnabled) {
+                val orientationForPen = when {
+                    pageOrientation == PageOrientation.UPRIGHT -> true
+                    framingMarkers.isEmpty() && pageOrientation == PageOrientation.UNKNOWN -> null
+                    else -> false
+                }
+                emitPenObservation(
+                    frameId = frame.frameId,
+                    arrivalElapsedNanos = entryElapsedNanos,
+                    cameraTimestampNanos = cameraTimestampNanos,
+                    colorFrame = colorFrame,
+                    colorFailureReason = colorFailureReason,
+                    uprightWidth = colorFrame?.uprightWidth ?: frame.uprightWidth,
+                    uprightHeight = colorFrame?.uprightHeight ?: frame.uprightHeight,
+                    rotationDegrees = frame.rotationDegrees,
+                    orientationUpright = orientationForPen,
+                    freshGeometry = null,
+                    visibleMarkers = framingMarkers,
+                    timing = timing,
+                )
+            }
             previousPage = null
             val observation = SessionObservation(
                 frameId = frame.frameId,
@@ -255,6 +379,32 @@ class LiveFrameAnalyzer(
         val pageOrientation = FramingGuidance.orientationOf(framingMarkers)
         val orientationUpright = pageOrientation == PageOrientation.UPRIGHT
         val framingCue = FramingGuidance.cueFor(framingMarkers)
+        if (penTrackingEnabled) {
+            val freshGeometry = if (orientationUpright) {
+                FreshPenGeometry(
+                    homography = rectification.homographyImageToPage,
+                    uprightWidth = colorFrame?.uprightWidth ?: frame.uprightWidth,
+                    uprightHeight = colorFrame?.uprightHeight ?: frame.uprightHeight,
+                    uncertaintyMm = rectification.maxReprojectionErrorMm,
+                )
+            } else {
+                null
+            }
+            emitPenObservation(
+                frameId = frame.frameId,
+                arrivalElapsedNanos = entryElapsedNanos,
+                cameraTimestampNanos = cameraTimestampNanos,
+                colorFrame = colorFrame,
+                colorFailureReason = colorFailureReason,
+                uprightWidth = colorFrame?.uprightWidth ?: frame.uprightWidth,
+                uprightHeight = colorFrame?.uprightHeight ?: frame.uprightHeight,
+                rotationDegrees = frame.rotationDegrees,
+                orientationUpright = orientationUpright,
+                freshGeometry = freshGeometry,
+                visibleMarkers = framingMarkers,
+                timing = timing,
+            )
+        }
 
         val inspection = LiveFrameInspector.inspect(canonicalPage, inspectionConfig)
         val previous = previousPage
@@ -436,6 +586,8 @@ class LiveFrameAnalyzer(
                 inkDetectionNanos = timing.inkDetectionNanos,
                 dispatchStartElapsedNanos = dispatchStartElapsedNanos,
                 dispatchEndElapsedNanos = dispatchEndElapsedNanos,
+                penObservationNanos = timing.penObservationNanos,
+                penTrackingEnabled = timing.penTrackingEnabled,
                 rectificationFailed = timing.rectificationFailed,
                 registrationFailed = timing.registrationFailed,
             ),
@@ -466,6 +618,52 @@ class LiveFrameAnalyzer(
             inputMat?.release()
         }
     }
+
+    private fun emitPenObservation(
+        frameId: Long,
+        arrivalElapsedNanos: Long,
+        cameraTimestampNanos: Long,
+        colorFrame: OwnedColorSampleFrame?,
+        colorFailureReason: String?,
+        uprightWidth: Int,
+        uprightHeight: Int,
+        rotationDegrees: Int,
+        orientationUpright: Boolean?,
+        freshGeometry: FreshPenGeometry?,
+        visibleMarkers: List<DetectedMarker>,
+        timing: FrameTimingState?,
+    ) {
+        if (!penTrackingEnabled) return
+        timing?.penTrackingEnabled = true
+        val startNanos = if (timing != null) System.nanoTime() else 0L
+        val observation = penEngine.observeFrame(
+            PenFrameObservationInput(
+                frameId = frameId,
+                generation = controller.generation,
+                arrivalTimestampNanos = arrivalElapsedNanos,
+                cameraTimestampNanos = cameraTimestampNanos,
+                uprightWidth = uprightWidth,
+                uprightHeight = uprightHeight,
+                rotationDegrees = rotationDegrees,
+                colorFrame = colorFrame,
+                colorFailureReason = colorFailureReason,
+                orientationUpright = orientationUpright,
+                freshGeometry = freshGeometry,
+                visibleMarkers = visibleMarkers,
+            ),
+        )
+        if (timing != null) {
+            timing.penObservationNanos += System.nanoTime() - startNanos
+        }
+        timingAggregator?.recordPenObservation(observation)
+        onPenObservation(observation)
+    }
+
+    private val OwnedGrayFrame.uprightWidth: Int
+        get() = if (rotationDegrees == 90 || rotationDegrees == 270) height else width
+
+    private val OwnedGrayFrame.uprightHeight: Int
+        get() = if (rotationDegrees == 90 || rotationDegrees == 270) width else height
 
     private fun ownedFrameToMat(frame: OwnedGrayFrame): Mat {
         val mat = Mat(frame.height, frame.width, CvType.CV_8UC1)

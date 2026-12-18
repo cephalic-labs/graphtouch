@@ -40,6 +40,7 @@ class LiveCameraSession(
     private val onError: (String) -> Unit,
     private val onZoomChanged: (ratio: Float, minRatio: Float, maxRatio: Float) -> Unit =
         { _, _, _ -> },
+    private val onPenObservation: (PenObservation) -> Unit = {},
 ) : AutoCloseable {
     private val mainExecutor = ContextCompat.getMainExecutor(context)
     private val analysisExecutor = Executors.newSingleThreadExecutor { runnable ->
@@ -50,6 +51,11 @@ class LiveCameraSession(
     private val closed = AtomicBoolean(false)
     private val analyzer = LiveFrameAnalyzer(
         debugLogging = debugLogging,
+        onPenObservation = { observation ->
+            mainExecutor.execute {
+                if (!closed.get()) onPenObservation(observation)
+            }
+        },
     ) { state, events, status ->
         mainExecutor.execute {
             if (!closed.get()) onUpdate(state, events, status)
@@ -121,9 +127,11 @@ class LiveCameraSession(
                 analysisUseCase = analysis
                 val observer = Observer<ZoomState> { state ->
                     if (!closed.get()) {
+                        val zoomChanged = abs(state.zoomRatio - currentZoomRatio) > 0.001f
                         currentZoomRatio = state.zoomRatio
                         minZoomRatio = state.minZoomRatio
                         maxZoomRatio = state.maxZoomRatio
+                        if (zoomChanged) invalidatePenGeometry()
                         onZoomChanged(state.zoomRatio, state.minZoomRatio, state.maxZoomRatio)
                     }
                 }
@@ -166,6 +174,20 @@ class LiveCameraSession(
         }
     }
 
+    fun setPenTrackingEnabled(enabled: Boolean) {
+        if (closed.get()) return
+        analysisExecutor.execute {
+            analyzer.setPenTrackingEnabledInternal(enabled)
+        }
+    }
+
+    private fun invalidatePenGeometry() {
+        if (closed.get()) return
+        analysisExecutor.execute {
+            analyzer.invalidatePenGeometryInternal()
+        }
+    }
+
     fun zoomIn() {
         zoomBy(ZOOM_STEP)
     }
@@ -194,6 +216,7 @@ class LiveCameraSession(
         currentZoomRatio = target
         try {
             activeCamera.cameraControl.setZoomRatio(target)
+            invalidatePenGeometry()
             onZoomChanged(target, minZoomRatio, maxZoomRatio)
         } catch (_: Throwable) {
         }

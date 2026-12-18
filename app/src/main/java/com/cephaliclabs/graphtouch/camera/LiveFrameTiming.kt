@@ -17,8 +17,18 @@ data class LiveFrameTimingSample(
     val inkDetectionNanos: Long,
     val dispatchStartElapsedNanos: Long,
     val dispatchEndElapsedNanos: Long,
+    val penObservationNanos: Long = 0L,
+    val penTrackingEnabled: Boolean = false,
     val rectificationFailed: Boolean = false,
     val registrationFailed: Boolean = false,
+)
+
+data class PenObservationCounts(
+    var usable: Int = 0,
+    var missing: Int = 0,
+    var ambiguous: Int = 0,
+    var uncalibrated: Int = 0,
+    var stale: Int = 0,
 )
 
 data class LiveSessionEventCounts(
@@ -81,6 +91,13 @@ data class LiveFrameTimingSummary(
     val cameraToDispatchP95Ms: Double?,
     val rectificationFailures: Int,
     val registrationFailures: Int,
+    val penTrackingEnabled: Boolean,
+    val penObservationP50Ms: Double,
+    val penObservationP95Ms: Double,
+    val penUsableGapP50Ms: Double?,
+    val penUsableGapP95Ms: Double?,
+    val penUsableGapMaxMs: Double?,
+    val penCounts: PenObservationCounts,
     val eventCounts: LiveSessionEventCounts,
 )
 
@@ -102,6 +119,10 @@ class LiveFrameTimingAggregator(
     private var previousDispatchStartNanos: Long? = null
     private var lastSummaryAtNanos: Long? = null
     private val eventCounts = LiveSessionEventCounts()
+    private val penCounts = PenObservationCounts()
+    private val penUsableGapsNanos = ArrayList<Long>()
+    private var previousPenUsableTimestampNanos: Long? = null
+    private var previousPenGeneration: Long? = null
 
     fun recordEvents(events: Iterable<LiveSessionEvent>) {
         eventCounts.add(events)
@@ -109,6 +130,40 @@ class LiveFrameTimingAggregator(
 
     fun recordEvent(event: LiveSessionEvent) {
         eventCounts.add(event)
+    }
+
+    fun recordPenObservation(observation: PenObservation) {
+        when (observation.state) {
+            PenObservationState.USABLE -> {
+                penCounts.usable++
+                val previousGeneration = previousPenGeneration
+                val previousTimestamp = previousPenUsableTimestampNanos
+                if (previousGeneration == observation.generation &&
+                    previousTimestamp != null &&
+                    observation.timestampNanos > previousTimestamp
+                ) {
+                    penUsableGapsNanos.add(observation.timestampNanos - previousTimestamp)
+                }
+                previousPenGeneration = observation.generation
+                previousPenUsableTimestampNanos = observation.timestampNanos
+            }
+            PenObservationState.MISSING -> {
+                penCounts.missing++
+                previousPenUsableTimestampNanos = null
+            }
+            PenObservationState.AMBIGUOUS -> {
+                penCounts.ambiguous++
+                previousPenUsableTimestampNanos = null
+            }
+            PenObservationState.UNCALIBRATED -> {
+                penCounts.uncalibrated++
+                previousPenUsableTimestampNanos = null
+            }
+            PenObservationState.STALE -> {
+                penCounts.stale++
+                previousPenUsableTimestampNanos = null
+            }
+        }
     }
 
     fun record(sample: LiveFrameTimingSample): LiveFrameTimingSummary? {
@@ -143,6 +198,7 @@ class LiveFrameTimingAggregator(
         val rectification = samples.map { it.rectificationNanos }
         val registration = samples.map { it.registrationNanos }
         val ink = samples.map { it.inkDetectionNanos }
+        val pen = samples.map { it.penObservationNanos }
 
         val cameraDeltas = ArrayList<Long>()
         val cameraToDispatch = ArrayList<Long>()
@@ -211,6 +267,19 @@ class LiveFrameTimingAggregator(
             cameraToDispatchP95Ms = cameraToDispatch.takeIf { it.isNotEmpty() }?.let { p95(it) },
             rectificationFailures = samples.count { it.rectificationFailed },
             registrationFailures = samples.count { it.registrationFailed },
+            penTrackingEnabled = samples.any { it.penTrackingEnabled },
+            penObservationP50Ms = p50(pen),
+            penObservationP95Ms = p95(pen),
+            penUsableGapP50Ms = penUsableGapsNanos.takeIf { it.isNotEmpty() }?.let { p50(it) },
+            penUsableGapP95Ms = penUsableGapsNanos.takeIf { it.isNotEmpty() }?.let { p95(it) },
+            penUsableGapMaxMs = penUsableGapsNanos.maxOrNull()?.let { it / 1_000_000.0 },
+            penCounts = PenObservationCounts(
+                usable = penCounts.usable,
+                missing = penCounts.missing,
+                ambiguous = penCounts.ambiguous,
+                uncalibrated = penCounts.uncalibrated,
+                stale = penCounts.stale,
+            ),
             eventCounts = eventSnapshot,
         )
     }
@@ -225,6 +294,12 @@ class LiveFrameTimingAggregator(
         eventCounts.cameraRestarted = 0
         eventCounts.checkNowNoInk = 0
         eventCounts.checkNowNotSafe = 0
+        penCounts.usable = 0
+        penCounts.missing = 0
+        penCounts.ambiguous = 0
+        penCounts.uncalibrated = 0
+        penCounts.stale = 0
+        penUsableGapsNanos.clear()
     }
 
     companion object {
@@ -273,6 +348,12 @@ fun LiveFrameTimingSummary.toLogLine(): String {
         " cameraTs=compatible:$cameraTimestampCompatibleCount/incompatible:$cameraTimestampIncompatibleCount" +
         " cameraDeltaMs=$delta cameraToDispatchMs=$cameraLatency" +
         " rectFail=$rectificationFailures regFail=$registrationFailures" +
+        " penFlag=${if (penTrackingEnabled) "on" else "off"}" +
+        " penMs=${pair(penObservationP50Ms, penObservationP95Ms)}" +
+        " penUsableGapMs=${ms(penUsableGapP50Ms)}/${ms(penUsableGapP95Ms)}/${ms(penUsableGapMaxMs)}" +
+        " pen(usable=${penCounts.usable},missing=${penCounts.missing}," +
+        "ambiguous=${penCounts.ambiguous},uncalibrated=${penCounts.uncalibrated}," +
+        "stale=${penCounts.stale})" +
         " events(pageReady=${eventCounts.pageReady},dotAccepted=${eventCounts.dotAccepted}," +
         "uncertain=${eventCounts.uncertain},trackingLost=${eventCounts.trackingLost}," +
         "resetRequired=${eventCounts.resetRequired},baselineReset=${eventCounts.baselineReset}," +
