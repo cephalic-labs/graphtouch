@@ -140,12 +140,28 @@ Pure coordinator between live session events, `ExerciseLogic`, and `SpeechContro
   and alignment does not repeat it. Upright-orientation and clarity cues still speak once
   per condition. This prevents a hand covering a corner marker from telling the student to
   move the sheet or looping the same sentence.
-- Live registration (`LivePageRegistration`) now uses raw row/column profiles with
-  subpixel correlation and bilinear translation, preventing residual post-dot jitter from
-  producing false `MISREGISTERED_FRAME`/`TrackingLost` chatter. `LiveSessionController`
-  requires consecutive registration failures to confirm tracking loss and uses a longer
-  default reset threshold, so transient noisy frames stay silent and scoring is withheld
-  safely in the meantime.
+- Live registration (`LivePageRegistration`) now uses illumination-resistant dark-line
+  curvature profiles with subpixel correlation and bilinear translation, preventing residual
+  post-dot jitter from producing false `MISREGISTERED_FRAME`/`TrackingLost` chatter.
+  `LiveSessionController` requires consecutive registration failures to confirm tracking loss
+  and uses a longer default reset threshold, so transient noisy frames stay silent and
+  scoring is withheld safely in the meantime.
+- `LiveInteractionGrace` controls writing-time silence:
+  - While a hand/pen covers the page or markers are temporarily occluded, framing and
+    "centre the page" cues are held back.
+  - Up to 10 seconds are given to draw; if the hand is still there at 10 s one hint says
+    `Your hand is hiding the page. Take your time to draw the dot, then move your hand clear.`
+  - If the occlusion persists a further 8 s, one follow-up says the page is not clear or not
+    centred when the hand is clear.
+  - Uncertain/faint change frames during writing are also quiet for up to 10 s; only if the
+    page remains unclear after that does the app say it cannot read a clear dot yet.
+  - When the hand clears, framing/rotation/clarity cues speak normally once per condition.
+  - Page-ready, dot-accepted, baseline reset, and camera restart reset the grace episode.
+- Accessibility design note: exact "move N squares" placement from the origin is difficult
+  for a blind student without tactile grid references and can drift. Live pen/pointer
+  guidance (tracking approximate pen position for directional "left/up/on target, place dot"
+  cues while keeping ink coordinate measurement strictly ink-only and isolated) is the
+  planned Phase 07 answer rather than relying on exact counting.
 
 ### Physical stand/jig placement
 
@@ -169,19 +185,23 @@ view coordinates; the stand should have a stable orientation reference for the s
 
 ## 5. Verification Status
 
-- **Host JVM tests**: 90 total, 0 failures, including Phase 06 suites/fixes:
+- **Host JVM tests**: 96 total, 0 failures, including Phase 06 suites/fixes:
   `SpokenTextTest` (3), `ExerciseLogicTest` (8), `SpeechControllerTest` (6),
-  `ExerciseVoiceSessionTest` (6), `AlignmentCuePolicyTest` (4), `FramingGuidanceTest` (3),
-  `LivePageRegistrationTest` (3 incl. subpixel + `InkDetector` no-false-misregistration),
-  plus rotated/transient-registration regressions in `LiveSessionControllerTest` (12).
-- **Host build/lint**: debug APK built (`versionCode=6`, `versionName=0.6.1-phase06`);
+  `ExerciseVoiceSessionTest` (7), `AlignmentCuePolicyTest` (4), `FramingGuidanceTest` (3),
+  `LiveInteractionGraceTest` (5), `LivePageRegistrationTest` (3 incl. subpixel +
+  `InkDetector` no-false-misregistration), plus rotated/transient-registration regressions
+  in `LiveSessionControllerTest` (12).
+- **Host build/lint**: debug APK built (`versionCode=7`, `versionName=0.6.2-phase06`);
   lint `0 errors, 10 warnings` (pinned dependency updates + pre-existing `mipmap-anydpi-v26`
   notice); merged APK permissions contain only `CAMERA` plus AndroidX signature permission;
   no `INTERNET`/`ACCESS_NETWORK_STATE`; no PDFs/test-key/assets packaged.
 - **Device/live voice verification**: initial user live test of `0.6.0-phase06` exposed
   repeated "centre the page" speech; phone logcat showed accurate accepted dots
   `(2.98, 1.99)` and `(-1.00, 3.98)` plus repeated `MISREGISTERED_FRAME`/`TrackingLost`
-  churn. `0.6.1-phase06` fix built and installed on `db67b538`. Final retest pending:
-  offline English voice discovery/retry, no looping framing chatter, clear wrong-dot next
-  actions, Pause/Resume/Repeat, TalkBack routing without overlap, rotated/missing-marker
-  cues, and end-to-end guided/free dots.
+  churn. `0.6.1-phase06` was then tested live by the user while host watched logcat:
+  accurate sequential dots were accepted and hand/palm covering recovered without reset,
+  while one registration reset and unrequested speech during drawing prompted `0.6.2-phase06`
+  with hand-grace timing and dark-line subpixel alignment. `0.6.2-phase06` built and installed
+  on `db67b538`. Final retest pending: hand/10 s prompts, quiet writing, clarity after hand
+  removal, offline voice discovery/retry, Pause/Resume/Repeat, TalkBack non-overlap, framing
+  cues, and guided/free dots.
