@@ -47,12 +47,14 @@ import com.cephaliclabs.graphtouch.camera.LiveFrameStatus
 import com.cephaliclabs.graphtouch.camera.LiveSessionEvent
 import com.cephaliclabs.graphtouch.camera.LiveSessionState
 import com.cephaliclabs.graphtouch.camera.ObservedDot
+import com.cephaliclabs.graphtouch.camera.PageOrientation
 import com.cephaliclabs.graphtouch.exercise.ExerciseLogic
 import com.cephaliclabs.graphtouch.exercise.ExerciseMode
 import com.cephaliclabs.graphtouch.geometry.GridClassification
 import com.cephaliclabs.graphtouch.speech.AlignmentCuePolicy
 import com.cephaliclabs.graphtouch.speech.AndroidAccessibleSpeechOutput
 import com.cephaliclabs.graphtouch.speech.ExerciseVoiceSession
+import com.cephaliclabs.graphtouch.speech.LiveInteractionGrace
 import com.cephaliclabs.graphtouch.speech.SpeechController
 import com.cephaliclabs.graphtouch.speech.SpeechEngineStatus
 import com.cephaliclabs.graphtouch.speech.SpeechSubmission
@@ -76,6 +78,9 @@ fun LiveCameraScreen(
     var cameraError by remember { mutableStateOf<String?>(null) }
     var showResetConfirmation by remember { mutableStateOf(false) }
     var baselineActive by remember { mutableStateOf(false) }
+    var waitingForHand by remember { mutableStateOf(false) }
+    var checkNowPending by remember { mutableStateOf(false) }
+    val interactionGrace = remember { LiveInteractionGrace() }
 
     var speechStatus by remember {
         mutableStateOf<SpeechEngineStatus>(SpeechEngineStatus.Initializing)
@@ -153,12 +158,25 @@ fun LiveCameraScreen(
                     frameStatus = status
                     cameraError = null
                     val nowNanos = System.nanoTime()
+                    val handActive = status != null && (
+                        status.largeForeground ||
+                            (
+                                baselineActive &&
+                                    status.rectificationFailure != null &&
+                                    status.pageOrientation != PageOrientation.UNKNOWN
+                                )
+                        )
+                    val unclearActive = baselineActive &&
+                        newState == LiveSessionState.UNCERTAIN &&
+                        !handActive
                     var handledMeaningful = false
                     events.forEach { event ->
                         when (event) {
                             is LiveSessionEvent.PageReady -> {
                                 handledMeaningful = true
                                 baselineActive = true
+                                interactionGrace.reset()
+                                voiceSession.onAlignmentClear()
                                 lastEventText = "Page ready. You can write one new dot."
                                 recordSubmission(
                                     voiceSession.onPageReady(event.frameId, nowNanos),
@@ -166,6 +184,8 @@ fun LiveCameraScreen(
                             }
                             is LiveSessionEvent.DotAccepted -> {
                                 handledMeaningful = true
+                                interactionGrace.reset()
+                                voiceSession.onAlignmentClear()
                                 lastDot = event.dot
                                 lastEventText = "New dot accepted."
                                 recordSubmission(
@@ -179,29 +199,36 @@ fun LiveCameraScreen(
                             is LiveSessionEvent.Uncertain -> {
                                 handledMeaningful = true
                                 lastEventText = "Uncertain: ${event.reason}"
-                                recordSubmission(
-                                    voiceSession.onUncertain(event.frameId, nowNanos),
-                                )
+                                if (checkNowPending) {
+                                    recordSubmission(
+                                        voiceSession.onUncertain(event.frameId, nowNanos),
+                                    )
+                                }
+                                // During writing/changing frames keep quiet: the interaction
+                                // grace policy speaks a clear explanation only after the hand
+                                // has had time to finish and the view is still unclear.
                             }
                             is LiveSessionEvent.TrackingLost -> {
                                 handledMeaningful = true
                                 lastEventText = "Tracking lost: ${event.reason}"
-                                val cue = status?.framingCue
-                                val orientationCue = if (
-                                    cue is FramingCue.RotateUpright ||
-                                    cue is FramingCue.CentrePage
-                                ) {
-                                    cue
-                                } else {
-                                    null
+                                if (!handActive) {
+                                    val cue = status?.framingCue
+                                    val orientationCue = if (
+                                        cue is FramingCue.RotateUpright ||
+                                        cue is FramingCue.CentrePage
+                                    ) {
+                                        cue
+                                    } else {
+                                        null
+                                    }
+                                    recordSubmission(
+                                        voiceSession.onTrackingLost(
+                                            event.frameId,
+                                            orientationCue,
+                                            nowNanos,
+                                        ),
+                                    )
                                 }
-                                recordSubmission(
-                                    voiceSession.onTrackingLost(
-                                        event.frameId,
-                                        orientationCue,
-                                        nowNanos,
-                                    ),
-                                )
                             }
                             is LiveSessionEvent.ResetRequired -> {
                                 handledMeaningful = true
@@ -213,6 +240,8 @@ fun LiveCameraScreen(
                             is LiveSessionEvent.BaselineReset -> {
                                 handledMeaningful = true
                                 baselineActive = false
+                                interactionGrace.reset()
+                                voiceSession.onAlignmentClear()
                                 lastDot = null
                                 frameStatus = null
                                 lastEventText = "Baseline reset. Existing marks are now background; show a clear sheet."
@@ -223,6 +252,8 @@ fun LiveCameraScreen(
                             is LiveSessionEvent.CameraRestarted -> {
                                 handledMeaningful = true
                                 baselineActive = false
+                                interactionGrace.reset()
+                                voiceSession.onAlignmentClear()
                                 lastDot = null
                                 frameStatus = null
                                 lastEventText = "Camera restarted (${event.reason}). Baseline cleared."
@@ -249,7 +280,13 @@ fun LiveCameraScreen(
                             }
                         }
                     }
-                    if (!handledMeaningful) {
+                    if (events.isNotEmpty()) {
+                        checkNowPending = false
+                    }
+
+                    if (handActive) {
+                        voiceSession.onAlignmentClear()
+                    } else if (!handledMeaningful) {
                         val cue = AlignmentCuePolicy.cueText(
                             status = status,
                             state = newState,
@@ -261,6 +298,31 @@ fun LiveCameraScreen(
                             voiceSession.onAlignmentClear()
                         }
                     }
+
+                    when (
+                        interactionGrace.update(
+                            nowNanos = nowNanos,
+                            handActive = handActive,
+                            unclearActive = unclearActive,
+                        )
+                    ) {
+                        LiveInteractionGrace.Decision.NONE -> Unit
+                        LiveInteractionGrace.Decision.HAND_HIDING -> {
+                            lastEventText =
+                                "Hand is on the page. Take your time to draw the dot, then move your hand clear."
+                            recordSubmission(voiceSession.onHandHiding(nowNanos))
+                        }
+                        LiveInteractionGrace.Decision.PAGE_NOT_CLEAR_AFTER_HAND -> {
+                            lastEventText =
+                                "If your hand is clear, the page is not clear or not centred."
+                            recordSubmission(voiceSession.onPageNotClearAfterHand(nowNanos))
+                        }
+                        LiveInteractionGrace.Decision.UNCLEAR -> {
+                            lastEventText = "Page is not clear enough to read a dot yet."
+                            recordSubmission(voiceSession.onUnclearAfterGrace(nowNanos))
+                        }
+                    }
+                    waitingForHand = handActive
                 },
                 onError = { message ->
                     cameraError = message
@@ -463,6 +525,11 @@ fun LiveCameraScreen(
                     frameStatus?.rectificationFailure?.let { failure ->
                         append("\nPage not fully readable: $failure")
                     }
+                    if (waitingForHand) {
+                        append(
+                            "\nHand or pen is on the page. Take your time; I will read the dot after you move your hand clear.",
+                        )
+                    }
                     frameStatus?.let { status ->
                         if (status.largeForeground) {
                             append("\nLarge foreground or hand/pen is covering the page.")
@@ -651,6 +718,7 @@ fun LiveCameraScreen(
 
             Button(
                 onClick = {
+                    checkNowPending = true
                     lastEventText = "Checking current view..."
                     sessionRef[0]?.requestCheckNow()
                 },

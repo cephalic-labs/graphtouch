@@ -39,12 +39,22 @@ object LivePageRegistration {
         val columnCurrent = DoubleArray(roi.width)
         for (rx in 0 until roi.width) {
             val x = roi.left + rx
+            val leftX = max(0, x - 1)
+            val rightX = min(CanonicalPage.WIDTH_PX - 1, x + 1)
             var sumReference = 0.0
             var sumCurrent = 0.0
             for (ry in 0 until roi.height) {
                 val y = roi.top + ry
-                sumReference += reference.pixelAt(x, y)
-                sumCurrent += current.pixelAt(x, y)
+                sumReference += darkLineResponse(
+                    reference.pixelAt(x, y),
+                    reference.pixelAt(leftX, y),
+                    reference.pixelAt(rightX, y),
+                )
+                sumCurrent += darkLineResponse(
+                    current.pixelAt(x, y),
+                    current.pixelAt(leftX, y),
+                    current.pixelAt(rightX, y),
+                )
             }
             columnReference[rx] = sumReference / roi.height
             columnCurrent[rx] = sumCurrent / roi.height
@@ -54,12 +64,22 @@ object LivePageRegistration {
         val rowCurrent = DoubleArray(roi.height)
         for (ry in 0 until roi.height) {
             val y = roi.top + ry
+            val topY = max(0, y - 1)
+            val bottomY = min(CanonicalPage.HEIGHT_PX - 1, y + 1)
             var sumReference = 0.0
             var sumCurrent = 0.0
             for (rx in 0 until roi.width) {
                 val x = roi.left + rx
-                sumReference += reference.pixelAt(x, y)
-                sumCurrent += current.pixelAt(x, y)
+                sumReference += darkLineResponse(
+                    reference.pixelAt(x, y),
+                    reference.pixelAt(x, topY),
+                    reference.pixelAt(x, bottomY),
+                )
+                sumCurrent += darkLineResponse(
+                    current.pixelAt(x, y),
+                    current.pixelAt(x, topY),
+                    current.pixelAt(x, bottomY),
+                )
             }
             rowReference[ry] = sumReference / roi.width
             rowCurrent[ry] = sumCurrent / roi.width
@@ -168,6 +188,10 @@ object LivePageRegistration {
         }
         return output
     }
+
+    /** Positive-only dark-line curvature response, ignoring broad illumination gradients. */
+    private fun darkLineResponse(center: Int, firstNeighbour: Int, secondNeighbour: Int): Double =
+        max(0.0, (firstNeighbour + secondNeighbour) / 2.0 - center)
 
     private data class ShiftScore(
         val shiftPx: Int,

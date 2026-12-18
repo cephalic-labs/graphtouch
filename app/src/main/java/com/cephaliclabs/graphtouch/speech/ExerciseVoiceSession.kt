@@ -75,6 +75,38 @@ class ExerciseVoiceSession(
             ),
         )
 
+    fun onHandHiding(nowNanos: Long): SpeechSubmission =
+        speech.submit(
+            SpeechRequest(
+                text = "Your hand is hiding the page. Take your time to draw the dot, then " +
+                    "move your hand clear.",
+                priority = SpeechPriority.SAFETY,
+                nowNanos = nowNanos,
+            ),
+        )
+
+    fun onPageNotClearAfterHand(nowNanos: Long): SpeechSubmission =
+        speech.submit(
+            SpeechRequest(
+                text = "If your hand is clear, the page is not clear or not centred. Centre " +
+                    "the page under the camera, keep the whole sheet visible, or press New " +
+                    "sheet if the paper moved.",
+                priority = SpeechPriority.SAFETY,
+                nowNanos = nowNanos,
+            ),
+        )
+
+    fun onUnclearAfterGrace(nowNanos: Long): SpeechSubmission =
+        speech.submit(
+            SpeechRequest(
+                text = "The page is not clear enough to read a dot yet. Keep the page steady, " +
+                    "move your hand and pen clear, and place one dark dot. Press Check now " +
+                    "when ready.",
+                priority = SpeechPriority.EXERCISE,
+                nowNanos = nowNanos,
+            ),
+        )
+
     fun onTrackingLost(
         frameId: Long,
         cue: FramingCue?,

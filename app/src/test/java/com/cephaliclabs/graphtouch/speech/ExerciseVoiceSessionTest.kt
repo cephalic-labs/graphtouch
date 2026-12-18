@@ -132,6 +132,22 @@ class ExerciseVoiceSessionTest {
     }
 
     @Test
+    fun handAndUnclearHintsExplainWhatIsHappening() {
+        val output = FakeSpeechOutput()
+        val session = ExerciseVoiceSession(
+            mode = ExerciseMode.START_PRACTICE,
+            speech = SpeechController(output),
+        )
+        session.onHandHiding(nowNanos = 0L)
+        assertTrue(output.utterances.last().contains("Your hand is hiding the page"))
+        assertTrue(output.utterances.last().contains("Take your time to draw the dot"))
+        session.onPageNotClearAfterHand(nowNanos = 1_000_000_000L)
+        assertTrue(output.utterances.last().contains("page is not clear or not centred"))
+        session.onUnclearAfterGrace(nowNanos = 2_000_000_000L)
+        assertTrue(output.utterances.last().contains("not clear enough to read a dot yet"))
+    }
+
+    @Test
     fun trackingLostExplainsWhatToDoWithoutAskingForReset() {
         val output = FakeSpeechOutput()
         val session = ExerciseVoiceSession(
