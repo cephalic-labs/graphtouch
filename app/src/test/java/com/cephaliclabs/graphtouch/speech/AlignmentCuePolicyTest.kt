@@ -22,7 +22,7 @@ class AlignmentCuePolicyTest {
             ),
         )
         assertEquals(
-            "Move the page slightly right.",
+            "Move page right.",
             AlignmentCuePolicy.cueText(
                 status = LiveFrameStatus(
                     framingCue = FramingCue.MovePage(PageMoveDirection.RIGHT),
@@ -32,7 +32,7 @@ class AlignmentCuePolicyTest {
             ),
         )
         assertEquals(
-            "Rotate the page upright before moving it.",
+            "Rotate page upright.",
             AlignmentCuePolicy.cueText(
                 status = LiveFrameStatus(
                     framingCue = FramingCue.RotateUpright(PageOrientation.ROTATED_180),
@@ -49,7 +49,7 @@ class AlignmentCuePolicyTest {
             )!!.contains("blurry"),
         )
         assertEquals(
-            "Page is moving. Hold steady.",
+            "Page moving. Hold steady.",
             AlignmentCuePolicy.cueText(
                 status = LiveFrameStatus(motionDetected = true),
                 state = LiveSessionState.CHANGE_OR_OCCLUSION,
@@ -83,7 +83,7 @@ class AlignmentCuePolicyTest {
     @Test
     fun afterBaselineRotationAndClarityStillSpeak() {
         assertEquals(
-            "Rotate the page upright before moving it.",
+            "Rotate page upright.",
             AlignmentCuePolicy.cueText(
                 status = LiveFrameStatus(
                     framingCue = FramingCue.RotateUpright(PageOrientation.ROTATED_90_CW),
@@ -92,12 +92,13 @@ class AlignmentCuePolicyTest {
                 baselineActive = true,
             ),
         )
-        assertTrue(
+        assertEquals(
+            "Hand covering page.",
             AlignmentCuePolicy.cueText(
                 status = LiveFrameStatus(largeForeground = true),
                 state = LiveSessionState.CHANGE_OR_OCCLUSION,
                 baselineActive = true,
-            )!!.contains("covering the page"),
+            ),
         )
     }
 

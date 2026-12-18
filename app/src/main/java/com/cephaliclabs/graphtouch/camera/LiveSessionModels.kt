@@ -71,6 +71,7 @@ data class LiveSessionConfig(
     val baselineStableFrames: Int = 3,
     val candidateStableFrames: Int = 2,
     val candidatePositionToleranceMm: Double = 2.0,
+    val geometryLostConfirmFrames: Int = 2,
     val registrationLostConfirmFrames: Int = 2,
     val maxTrackingLostFrames: Int = 8,
 ) {
@@ -80,6 +81,7 @@ data class LiveSessionConfig(
         require(candidatePositionToleranceMm.isFinite() && candidatePositionToleranceMm >= 0.0) {
             "candidatePositionToleranceMm must be finite and non-negative"
         }
+        require(geometryLostConfirmFrames >= 1) { "geometryLostConfirmFrames must be >= 1" }
         require(registrationLostConfirmFrames >= 1) {
             "registrationLostConfirmFrames must be >= 1"
         }

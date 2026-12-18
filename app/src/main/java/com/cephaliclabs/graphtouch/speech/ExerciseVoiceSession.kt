@@ -67,54 +67,51 @@ class ExerciseVoiceSession(
     fun onUncertain(frameId: Long, nowNanos: Long): SpeechSubmission =
         speech.submit(
             SpeechRequest(
-                text = "Ink result is not clear enough to confirm. Keep steady, clear your hand " +
-                    "or pen, or press Check now.",
+                text = "Dot unclear. Try again or press Check now.",
                 priority = SpeechPriority.SAFETY,
                 transitionKey = "uncertain-$frameId",
                 nowNanos = nowNanos,
+                transient = true,
             ),
         )
 
     fun onHandHiding(nowNanos: Long): SpeechSubmission =
         speech.submit(
             SpeechRequest(
-                text = "Your hand is hiding the page. Take your time to draw the dot, then " +
-                    "move your hand clear.",
+                text = "Hand hiding page. Finish your dot, then move your hand clear.",
                 priority = SpeechPriority.SAFETY,
                 nowNanos = nowNanos,
+                transient = true,
             ),
         )
 
     fun onPageNotVisible(nowNanos: Long): SpeechSubmission =
         speech.submit(
             SpeechRequest(
-                text = "I cannot see all four page corners clearly. If your hand is clear, keep " +
-                    "the whole page inside the camera view, hold steady, and adjust zoom if " +
-                    "needed. No reset is needed.",
+                text = "Can't see all four corners. Hold steady or adjust zoom.",
                 priority = SpeechPriority.SAFETY,
                 nowNanos = nowNanos,
+                transient = true,
             ),
         )
 
     fun onPageNotClearAfterHand(nowNanos: Long): SpeechSubmission =
         speech.submit(
             SpeechRequest(
-                text = "If your hand is clear, the page is not clear or not centred. Centre " +
-                    "the page under the camera, keep the whole sheet visible, or press New " +
-                    "sheet if the paper moved.",
+                text = "If hand is clear, keep whole page in view and centre it.",
                 priority = SpeechPriority.SAFETY,
                 nowNanos = nowNanos,
+                transient = true,
             ),
         )
 
     fun onUnclearAfterGrace(nowNanos: Long): SpeechSubmission =
         speech.submit(
             SpeechRequest(
-                text = "The page is not clear enough to read a dot yet. Keep the page steady, " +
-                    "move your hand and pen clear, and place one dark dot. Press Check now " +
-                    "when ready.",
+                text = "Can't read a dot yet. Hold steady or press Check now.",
                 priority = SpeechPriority.EXERCISE,
                 nowNanos = nowNanos,
+                transient = true,
             ),
         )
 
@@ -125,20 +122,18 @@ class ExerciseVoiceSession(
     ): SpeechSubmission =
         speech.submit(
             SpeechRequest(
-                text = cue?.text
-                    ?: "Part of the page is covered or outside the camera view. Clear your hand " +
-                    "or centre the page so the whole sheet is visible. No reset is needed.",
+                text = cue?.text ?: "Page hidden or moved. Clear hand or keep page in view.",
                 priority = SpeechPriority.SAFETY,
                 transitionKey = "tracking-lost-$frameId",
                 nowNanos = nowNanos,
+                transient = true,
             ),
         )
 
     fun onResetRequired(frameId: Long, nowNanos: Long): SpeechSubmission =
         speech.submit(
             SpeechRequest(
-                text = "The page moved or stayed out of registration. Press New sheet or Reset " +
-                    "baseline when ready. Existing dots will become background.",
+                text = "Page moved. Press New sheet.",
                 priority = SpeechPriority.SAFETY,
                 transitionKey = "reset-required-$frameId",
                 nowNanos = nowNanos,
@@ -150,8 +145,8 @@ class ExerciseVoiceSession(
         exerciseState = ExerciseLogic.restart(exerciseState)
         return speech.submit(
             SpeechRequest(
-                text = "Baseline reset. Existing dots are now background. Show a clear sheet.",
-                priority = SpeechPriority.SAFETY,
+                text = "New baseline. Show clear page.",
+                priority = SpeechPriority.READY,
                 transitionKey = "baseline-reset-$generation",
                 nowNanos = nowNanos,
             ),
@@ -163,8 +158,8 @@ class ExerciseVoiceSession(
         exerciseState = ExerciseLogic.restart(exerciseState)
         return speech.submit(
             SpeechRequest(
-                text = "Camera restarted. Show a clear sheet.",
-                priority = SpeechPriority.SAFETY,
+                text = "Camera restarted. Show clear page.",
+                priority = SpeechPriority.READY,
                 transitionKey = "camera-restarted-$generation",
                 nowNanos = nowNanos,
             ),
@@ -175,10 +170,11 @@ class ExerciseVoiceSession(
         lastAlignmentCueText = null
         return speech.submit(
             SpeechRequest(
-                text = "No new ink found. Hold still, then place one new dot and remove your hand.",
+                text = "No new dot yet.",
                 priority = SpeechPriority.EXERCISE,
                 transitionKey = "check-now-no-ink-$frameId",
                 nowNanos = nowNanos,
+                transient = true,
             ),
         )
     }
@@ -187,12 +183,11 @@ class ExerciseVoiceSession(
         lastAlignmentCueText = null
         return speech.submit(
             SpeechRequest(
-                text = "Check now: the page is not clear, stable, or registered yet. Keep the " +
-                    "sheet steady and fully visible, clear your hand or pen, or press New " +
-                    "sheet only if the paper itself moved.",
+                text = "Not clear yet. Hold steady.",
                 priority = SpeechPriority.SAFETY,
                 transitionKey = "check-now-not-safe-$frameId",
                 nowNanos = nowNanos,
+                transient = true,
             ),
         )
     }
@@ -206,12 +201,18 @@ class ExerciseVoiceSession(
                 text = text,
                 priority = SpeechPriority.ALIGNMENT,
                 nowNanos = nowNanos,
+                transient = true,
             ),
         )
         if (submission.spoken) {
             lastAlignmentCueText = text
         }
         return submission
+    }
+
+    /** Stops stale framing/guidance speech immediately once the condition resolves. */
+    fun silenceTransient() {
+        speech.stopTransient()
     }
 
     /** Re-arms the current framing cue once the view is clear or framing changes. */

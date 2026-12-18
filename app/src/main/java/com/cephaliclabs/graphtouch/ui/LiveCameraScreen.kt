@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -77,7 +78,6 @@ fun LiveCameraScreen(
     var sessionState by remember { mutableStateOf(LiveSessionState.SEARCHING) }
     var frameStatus by remember { mutableStateOf<LiveFrameStatus?>(null) }
     var lastDot by remember { mutableStateOf<ObservedDot?>(null) }
-    var lastEventText by remember { mutableStateOf<String?>(null) }
     var cameraError by remember { mutableStateOf<String?>(null) }
     var showResetConfirmation by remember { mutableStateOf(false) }
     var baselineActive by remember { mutableStateOf(false) }
@@ -86,6 +86,8 @@ fun LiveCameraScreen(
     var zoomRatio by remember { mutableStateOf(1f) }
     var minZoomRatio by remember { mutableStateOf(1f) }
     var maxZoomRatio by remember { mutableStateOf(8f) }
+    var previousSessionState by remember { mutableStateOf(LiveSessionState.SEARCHING) }
+    var previousVisibilityBlocked by remember { mutableStateOf(false) }
     val interactionGrace = remember { LiveInteractionGrace() }
 
     var speechStatus by remember {
@@ -133,8 +135,7 @@ fun LiveCameraScreen(
 
     LaunchedEffect(speechStatus) {
         if (speechStatus is SpeechEngineStatus.Ready && !lastCueSpoken) {
-            val replay = voiceSession.repeatLast()
-            recordSubmission(replay)
+            recordSubmission(voiceSession.repeatLast())
         }
     }
 
@@ -151,14 +152,14 @@ fun LiveCameraScreen(
     }
 
     DisposableEffect(previewView, lifecycleOwner, openCvReady) {
-        val view = previewView
-        if (view == null || !openCvReady) {
+        val preview = previewView
+        if (preview == null || !openCvReady) {
             onDispose {}
         } else {
             val session = LiveCameraSession(
                 context = context,
                 lifecycleOwner = lifecycleOwner,
-                previewView = view,
+                previewView = preview,
                 onUpdate = { newState, events, status ->
                     sessionState = newState
                     frameStatus = status
@@ -170,6 +171,21 @@ fun LiveCameraScreen(
                         status?.rectificationFailure != null
                     val unclearActive = baselineActive &&
                         newState == LiveSessionState.UNCERTAIN
+
+                    // Stop stale guidance immediately as soon as the condition resolves.
+                    if (handActive && !waitingForHand) {
+                        voiceSession.silenceTransient()
+                    }
+                    if (previousVisibilityBlocked && !visibilityActive) {
+                        voiceSession.silenceTransient()
+                    }
+                    if (
+                        newState == LiveSessionState.READY &&
+                        previousSessionState != LiveSessionState.READY
+                    ) {
+                        voiceSession.silenceTransient()
+                    }
+
                     var handledMeaningful = false
                     events.forEach { event ->
                         when (event) {
@@ -178,7 +194,6 @@ fun LiveCameraScreen(
                                 baselineActive = true
                                 interactionGrace.reset()
                                 voiceSession.onAlignmentClear()
-                                lastEventText = "Page ready. You can write one new dot."
                                 recordSubmission(
                                     voiceSession.onPageReady(event.frameId, nowNanos),
                                 )
@@ -188,7 +203,6 @@ fun LiveCameraScreen(
                                 interactionGrace.reset()
                                 voiceSession.onAlignmentClear()
                                 lastDot = event.dot
-                                lastEventText = "New dot accepted."
                                 recordSubmission(
                                     voiceSession.onDotAccepted(
                                         event.frameId,
@@ -199,27 +213,19 @@ fun LiveCameraScreen(
                             }
                             is LiveSessionEvent.Uncertain -> {
                                 handledMeaningful = true
-                                lastEventText = "Uncertain: ${event.reason}"
                                 if (checkNowPending) {
                                     interactionGrace.resetUnclear()
                                     recordSubmission(
                                         voiceSession.onUncertain(event.frameId, nowNanos),
                                     )
                                 }
-                                // During writing/changing frames keep quiet: the interaction
-                                // grace policy speaks a clear explanation only after the hand
-                                // has had time to finish and the view is still unclear.
                             }
                             is LiveSessionEvent.TrackingLost -> {
                                 handledMeaningful = true
-                                lastEventText = "Tracking lost: ${event.reason}"
                                 if (!handActive && !visibilityActive) {
                                     val cue = status?.framingCue
-                                    val orientationCue = if (cue is FramingCue.RotateUpright) {
-                                        cue
-                                    } else {
-                                        null
-                                    }
+                                    val orientationCue =
+                                        if (cue is FramingCue.RotateUpright) cue else null
                                     recordSubmission(
                                         voiceSession.onTrackingLost(
                                             event.frameId,
@@ -231,7 +237,6 @@ fun LiveCameraScreen(
                             }
                             is LiveSessionEvent.ResetRequired -> {
                                 handledMeaningful = true
-                                lastEventText = event.reason
                                 recordSubmission(
                                     voiceSession.onResetRequired(event.frameId, nowNanos),
                                 )
@@ -243,7 +248,6 @@ fun LiveCameraScreen(
                                 voiceSession.onAlignmentClear()
                                 lastDot = null
                                 frameStatus = null
-                                lastEventText = "Baseline reset. Existing marks are now background; show a clear sheet."
                                 recordSubmission(
                                     voiceSession.onBaselineReset(event.generation, nowNanos),
                                 )
@@ -255,7 +259,6 @@ fun LiveCameraScreen(
                                 voiceSession.onAlignmentClear()
                                 lastDot = null
                                 frameStatus = null
-                                lastEventText = "Camera restarted (${event.reason}). Baseline cleared."
                                 recordSubmission(
                                     voiceSession.onCameraRestarted(
                                         event.generation,
@@ -265,14 +268,12 @@ fun LiveCameraScreen(
                             }
                             is LiveSessionEvent.CheckNowNoInk -> {
                                 handledMeaningful = true
-                                lastEventText = "Check now: no new ink found."
                                 recordSubmission(
                                     voiceSession.onCheckNowNoInk(event.frameId, nowNanos),
                                 )
                             }
                             is LiveSessionEvent.CheckNowNotSafe -> {
                                 handledMeaningful = true
-                                lastEventText = "Check now: ${event.reason}"
                                 recordSubmission(
                                     voiceSession.onCheckNowNotSafe(event.frameId, nowNanos),
                                 )
@@ -293,6 +294,12 @@ fun LiveCameraScreen(
                         )
                         if (cue != null) {
                             recordSubmission(voiceSession.onAlignmentCue(cue, nowNanos))
+                        } else if (
+                            newState == LiveSessionState.READY ||
+                            newState == LiveSessionState.CLEAR_CANDIDATE
+                        ) {
+                            voiceSession.onAlignmentClear()
+                            voiceSession.silenceTransient()
                         } else {
                             voiceSession.onAlignmentClear()
                         }
@@ -307,29 +314,24 @@ fun LiveCameraScreen(
                     when (graceDecision) {
                         LiveInteractionGrace.Decision.NONE -> Unit
                         LiveInteractionGrace.Decision.HAND_HIDING -> {
-                            lastEventText =
-                                "Hand is on the page. Take your time to draw the dot, then move your hand clear."
                             recordSubmission(voiceSession.onHandHiding(nowNanos))
                         }
                         LiveInteractionGrace.Decision.VISIBILITY_BLOCKED -> {
-                            lastEventText =
-                                "The whole page is not visible. If your hand is clear, centre it."
                             recordSubmission(voiceSession.onPageNotVisible(nowNanos))
                         }
                         LiveInteractionGrace.Decision.PAGE_NOT_CLEAR_AFTER_HAND -> {
-                            lastEventText =
-                                "If your hand is clear, the page is not clear or not centred."
                             recordSubmission(voiceSession.onPageNotClearAfterHand(nowNanos))
                         }
                         LiveInteractionGrace.Decision.UNCLEAR -> {
-                            lastEventText = "Page is not clear enough to read a dot yet."
                             recordSubmission(voiceSession.onUnclearAfterGrace(nowNanos))
                         }
                     }
+                    previousSessionState = newState
+                    previousVisibilityBlocked = visibilityActive
+                    waitingForHand = handActive
                     if (
                         events.isNotEmpty() ||
-                        graceDecision != LiveInteractionGrace.Decision.NONE ||
-                        visibilityActive
+                        graceDecision != LiveInteractionGrace.Decision.NONE
                     ) {
                         android.util.Log.d(
                             "GraphTouchVoice",
@@ -338,7 +340,6 @@ fun LiveCameraScreen(
                                 "decision=$graceDecision",
                         )
                     }
-                    waitingForHand = handActive
                 },
                 onError = { message ->
                     cameraError = message
@@ -350,7 +351,7 @@ fun LiveCameraScreen(
                 },
             )
             sessionRef[0] = session
-            view.post {
+            preview.post {
                 if (sessionRef[0] === session) {
                     session.start()
                 }
@@ -370,16 +371,14 @@ fun LiveCameraScreen(
             title = { Text("Start a new sheet?") },
             text = {
                 Text(
-                    "Existing ink marks on the sheet will become part of the new background " +
-                        "and will not be detected again. Use this when the page moved or a " +
-                        "new sheet is placed.",
+                    "Existing ink marks will become background and will not be detected again. " +
+                        "Use this when the page moved or a new sheet is placed.",
                 )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         showResetConfirmation = false
-                        lastEventText = "Resetting baseline..."
                         sessionRef[0]?.resetBaseline("User confirmed reset")
                     },
                 ) {
@@ -403,17 +402,17 @@ fun LiveCameraScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "GraphTouch Live Camera",
                     style = MaterialTheme.typography.headlineLarge,
                     modifier = Modifier.semantics { heading() },
                 )
                 Text(
-                    text = "${mode.sessionLabel} · ${mode.title}",
+                    text = mode.sessionLabel,
                     style = MaterialTheme.typography.titleMedium,
                 )
             }
@@ -426,16 +425,11 @@ fun LiveCameraScreen(
                 ),
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "Voice guidance",
-                        style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Text(
-                        text = spokenText ?: "No spoken message yet. Keep the sheet visible under the camera.",
+                        text = spokenText ?: "Starting camera.",
                         style = MaterialTheme.typography.titleLarge,
                     )
                     Text(
@@ -443,13 +437,13 @@ fun LiveCameraScreen(
                             "Target: ${ExerciseLogic.targetVisibleText(exerciseState)}" +
                                 if (exerciseState.targetReached) " · Correct" else ""
                         } else {
-                            "No target · checking any new dot"
+                            "Check a point"
                         },
                         style = MaterialTheme.typography.bodyLarge,
                     )
                     if (isPaused) {
                         Text(
-                            text = "Voice is paused. Automatic feedback will stay silent until you resume.",
+                            text = "Voice paused",
                             style = MaterialTheme.typography.bodyLarge,
                         )
                     }
@@ -458,27 +452,20 @@ fun LiveCameraScreen(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Button(
                     onClick = {
                         val submission = voiceSession.repeatLast()
                         recordSubmission(submission)
-                        if (submission.suppressed) {
-                            lastEventText = "Nothing to repeat yet."
-                        }
                     },
                     enabled = canRepeat,
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 56.dp),
                 ) {
-                    Text(
-                        text = "Repeat",
-                        style = MaterialTheme.typography.titleLarge,
-                    )
+                    Text("Repeat", style = MaterialTheme.typography.titleLarge)
                 }
-
                 OutlinedButton(
                     onClick = {
                         if (isPaused) {
@@ -486,11 +473,9 @@ fun LiveCameraScreen(
                             val submission = voiceSession.repeatLast()
                             recordSubmission(submission)
                             isPaused = voiceSession.isPaused
-                            lastEventText = "Voice resumed."
                         } else {
                             voiceSession.pause()
                             syncVoiceUi()
-                            lastEventText = "Voice paused."
                         }
                     },
                     modifier = Modifier
@@ -508,75 +493,6 @@ fun LiveCameraScreen(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        sessionRef[0]?.zoomOut()
-                        voiceSession.onAlignmentClear()
-                    },
-                    enabled = openCvReady && cameraError == null &&
-                        zoomRatio > minZoomRatio + 0.01f,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 56.dp),
-                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.onBackground,
-                    ),
-                ) {
-                    Text(
-                        text = "Zoom out",
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                }
-                Button(
-                    onClick = {
-                        sessionRef[0]?.zoomIn()
-                        voiceSession.onAlignmentClear()
-                    },
-                    enabled = openCvReady && cameraError == null &&
-                        zoomRatio < maxZoomRatio - 0.01f,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 56.dp),
-                ) {
-                    Text(
-                        text = "Zoom in",
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                }
-            }
-            Text(
-                text = "Camera zoom: ${"%.1f".format(zoomRatio)}x. " +
-                    "Pinch the preview with two fingers or use Zoom out / Zoom in. " +
-                    "Keep all four page corners inside the view.",
-                style = MaterialTheme.typography.bodyLarge,
-            )
-            if (zoomRatio > minZoomRatio + 0.01f) {
-                OutlinedButton(
-                    onClick = {
-                        sessionRef[0]?.resetZoom()
-                        voiceSession.onAlignmentClear()
-                    },
-                    enabled = openCvReady && cameraError == null,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp),
-                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.onBackground,
-                    ),
-                ) {
-                    Text(
-                        text = "Reset zoom",
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                }
-            }
-
             if (!openCvReady) {
                 Text(
                     text = if (openCvState is OpenCvState.Failed) {
@@ -587,11 +503,16 @@ fun LiveCameraScreen(
                     style = MaterialTheme.typography.bodyLarge,
                 )
             } else {
-                if (cameraError == null) {
+                if (cameraError != null) {
+                    Text(
+                        text = "Camera error: $cameraError",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                } else {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(300.dp),
+                            .height(280.dp),
                     ) {
                         AndroidView(
                             factory = { context ->
@@ -619,6 +540,7 @@ fun LiveCameraScreen(
                                         if (zoomChange != 1f) {
                                             sessionRef[0]?.zoomBy(zoomChange)
                                             voiceSession.onAlignmentClear()
+                                            voiceSession.silenceTransient()
                                         }
                                     }
                                 },
@@ -626,36 +548,64 @@ fun LiveCameraScreen(
                     }
                 }
 
-                val statusText = buildString {
-                    if (cameraError != null) {
-                        append("Camera error: $cameraError")
-                    } else {
-                        append(stateMessage(sessionState))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            sessionRef[0]?.zoomOut()
+                            voiceSession.onAlignmentClear()
+                            voiceSession.silenceTransient()
+                        },
+                        enabled = openCvReady && cameraError == null &&
+                            zoomRatio > minZoomRatio + 0.01f,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 56.dp),
+                        border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.onBackground,
+                        ),
+                    ) {
+                        Text("Zoom out", style = MaterialTheme.typography.titleLarge)
                     }
-                    frameStatus?.rectificationFailure?.let { failure ->
-                        append("\nPage not fully readable: $failure")
+                    Button(
+                        onClick = {
+                            sessionRef[0]?.zoomIn()
+                            voiceSession.onAlignmentClear()
+                            voiceSession.silenceTransient()
+                        },
+                        enabled = openCvReady && cameraError == null &&
+                            zoomRatio < maxZoomRatio - 0.01f,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 56.dp),
+                    ) {
+                        Text("Zoom in", style = MaterialTheme.typography.titleLarge)
                     }
-                    if (waitingForHand) {
-                        append(
-                            "\nHand or pen is on the page. Take your time; I will read the dot after you move your hand clear.",
-                        )
-                    }
-                    frameStatus?.let { status ->
-                        if (status.largeForeground) {
-                            append("\nLarge foreground or hand/pen is covering the page.")
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Zoom ${"%.1f".format(zoomRatio)}x · pinch preview",
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (zoomRatio > minZoomRatio + 0.01f) {
+                        TextButton(
+                            onClick = {
+                                sessionRef[0]?.resetZoom()
+                                voiceSession.onAlignmentClear()
+                                voiceSession.silenceTransient()
+                            },
+                            enabled = openCvReady && cameraError == null,
+                            modifier = Modifier.heightIn(min = 56.dp),
+                        ) {
+                            Text("Reset zoom", style = MaterialTheme.typography.titleMedium)
                         }
-                        if (status.blurry) {
-                            append("\nImage is blurry or low quality.")
-                        }
-                        if (status.motionDetected) {
-                            append("\nPage movement detected.")
-                        }
-                        if (status.inkSummary.isNotBlank()) {
-                            append("\nInk check: ${status.inkSummary}")
-                        }
-                    }
-                    lastEventText?.let { eventText ->
-                        append("\n$eventText")
                     }
                 }
 
@@ -667,237 +617,178 @@ fun LiveCameraScreen(
                     ),
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = "Camera and session status",
-                            style = MaterialTheme.typography.titleLarge,
-                            modifier = Modifier.semantics { heading() },
-                        )
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.bodyLarge,
+                            text = when {
+                                cameraError != null -> "Camera error"
+                                waitingForHand -> "Hand on page — take your time"
+                                else -> stateMessage(sessionState)
+                            },
+                            style = MaterialTheme.typography.titleMedium,
                         )
                         lastDot?.let { dot ->
                             Text(
-                                text = acceptedDotText(dot),
+                                text = compactDotText(dot),
                                 style = MaterialTheme.typography.bodyLarge,
                             )
                         }
                     }
                 }
-            }
 
-            if (mode == ExerciseMode.START_PRACTICE) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                if (mode == ExerciseMode.START_PRACTICE) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
                     ) {
-                        Text(
-                            text = "Target controls",
-                            style = MaterialTheme.typography.titleLarge,
-                            modifier = Modifier.semantics { heading() },
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            OutlinedButton(
-                                onClick = {
-                                    recordSubmission(
-                                        voiceSession.adjustTarget(
-                                            -1,
-                                            0,
-                                            System.nanoTime(),
-                                        ),
-                                    )
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 56.dp),
-                                border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.onBackground,
-                                ),
+                            Text("Target controls", style = MaterialTheme.typography.titleMedium)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Text("Target left", style = MaterialTheme.typography.titleMedium)
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    recordSubmission(
-                                        voiceSession.adjustTarget(
-                                            1,
-                                            0,
-                                            System.nanoTime(),
-                                        ),
-                                    )
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 56.dp),
-                                border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.onBackground,
-                                ),
-                            ) {
-                                Text("Target right", style = MaterialTheme.typography.titleMedium)
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    recordSubmission(
-                                        voiceSession.adjustTarget(
-                                            0,
-                                            1,
-                                            System.nanoTime(),
-                                        ),
-                                    )
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 56.dp),
-                                border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.onBackground,
-                                ),
-                            ) {
-                                Text("Target up", style = MaterialTheme.typography.titleMedium)
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    recordSubmission(
-                                        voiceSession.adjustTarget(
-                                            0,
-                                            -1,
-                                            System.nanoTime(),
-                                        ),
-                                    )
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 56.dp),
-                                border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.onBackground,
-                                ),
-                            ) {
-                                Text("Target down", style = MaterialTheme.typography.titleMedium)
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                recordSubmission(
-                                    voiceSession.setDirectionsEnabled(
-                                        !exerciseState.directionsEnabled,
-                                        System.nanoTime(),
-                                    ),
+                                TargetButton(
+                                    label = "Target left",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        recordSubmission(
+                                            voiceSession.adjustTarget(-1, 0, System.nanoTime()),
+                                        )
+                                    },
                                 )
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 56.dp),
-                            border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.onBackground,
-                            ),
-                        ) {
-                            Text(
-                                text = if (exerciseState.directionsEnabled) {
-                                    "Movement directions: on"
-                                } else {
-                                    "Movement directions: off"
+                                TargetButton(
+                                    label = "Target right",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        recordSubmission(
+                                            voiceSession.adjustTarget(1, 0, System.nanoTime()),
+                                        )
+                                    },
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                TargetButton(
+                                    label = "Target up",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        recordSubmission(
+                                            voiceSession.adjustTarget(0, 1, System.nanoTime()),
+                                        )
+                                    },
+                                )
+                                TargetButton(
+                                    label = "Target down",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        recordSubmission(
+                                            voiceSession.adjustTarget(0, -1, System.nanoTime()),
+                                        )
+                                    },
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    recordSubmission(
+                                        voiceSession.setDirectionsEnabled(
+                                            !exerciseState.directionsEnabled,
+                                            System.nanoTime(),
+                                        ),
+                                    )
                                 },
-                                style = MaterialTheme.typography.titleLarge,
-                            )
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp),
+                                border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.onBackground,
+                                ),
+                            ) {
+                                Text(
+                                    text = if (exerciseState.directionsEnabled) {
+                                        "Directions: on"
+                                    } else {
+                                        "Directions: off"
+                                    },
+                                    style = MaterialTheme.typography.titleLarge,
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            Button(
-                onClick = {
-                    checkNowPending = true
-                    lastEventText = "Checking current view..."
-                    sessionRef[0]?.requestCheckNow()
-                },
-                enabled = cameraError == null && openCvReady,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 56.dp),
-            ) {
-                Text(
-                    text = "Check now",
-                    style = MaterialTheme.typography.titleLarge,
-                )
-            }
+                Button(
+                    onClick = {
+                        checkNowPending = true
+                        sessionRef[0]?.requestCheckNow()
+                    },
+                    enabled = openCvReady && cameraError == null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp),
+                ) {
+                    Text("Check now", style = MaterialTheme.typography.titleLarge)
+                }
 
-            OutlinedButton(
-                onClick = { showResetConfirmation = true },
-                enabled = cameraError == null && openCvReady,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 56.dp),
-                border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.onBackground,
-                ),
-            ) {
-                Text(
-                    text = "New sheet / Reset baseline",
-                    style = MaterialTheme.typography.titleLarge,
-                )
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                OutlinedButton(
+                    onClick = { showResetConfirmation = true },
+                    enabled = openCvReady && cameraError == null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp),
+                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onBackground,
+                    ),
                 ) {
                     Text(
-                        text = "Voice status",
+                        text = "New sheet / Reset baseline",
                         style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.semantics { heading() },
                     )
-                    Text(
-                        text = speechStatus.visibleMessage,
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    if (
-                        speechStatus is SpeechEngineStatus.Unavailable ||
-                        speechStatus is SpeechEngineStatus.OfflineVoiceMissing
+                }
+
+                if (speechStatus !is SpeechEngineStatus.Ready) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
                     ) {
-                        Button(
-                            onClick = {
-                                lastCueSpoken = false
-                                speechStatus = SpeechEngineStatus.Initializing
-                                speechOutput.retry()
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 56.dp),
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "Retry voice",
-                                style = MaterialTheme.typography.titleLarge,
+                                text = speechStatus.visibleMessage,
+                                style = MaterialTheme.typography.bodyLarge,
                             )
+                            if (
+                                speechStatus is SpeechEngineStatus.Unavailable ||
+                                speechStatus is SpeechEngineStatus.OfflineVoiceMissing
+                            ) {
+                                Button(
+                                    onClick = {
+                                        lastCueSpoken = false
+                                        speechStatus = SpeechEngineStatus.Initializing
+                                        speechOutput.retry()
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 56.dp),
+                                ) {
+                                    Text("Retry voice", style = MaterialTheme.typography.titleLarge)
+                                }
+                            }
                         }
                     }
                 }
@@ -913,12 +804,27 @@ fun LiveCameraScreen(
                     contentColor = MaterialTheme.colorScheme.onBackground,
                 ),
             ) {
-                Text(
-                    text = "Back",
-                    style = MaterialTheme.typography.titleLarge,
-                )
+                Text("Back", style = MaterialTheme.typography.titleLarge)
             }
         }
+    }
+}
+
+@Composable
+private fun TargetButton(
+    label: String,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 56.dp),
+        border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+        colors = ButtonDefaults.outlinedButtonColors(
+            contentColor = MaterialTheme.colorScheme.onBackground,
+        ),
+    ) {
+        Text(label, style = MaterialTheme.typography.titleMedium)
     }
 }
 
@@ -928,33 +834,23 @@ private fun View.announceCue(message: String) {
 }
 
 private fun stateMessage(state: LiveSessionState): String = when (state) {
-    LiveSessionState.SEARCHING ->
-        "Searching for the whole worksheet. Keep the sheet steady and fully in view."
-    LiveSessionState.STABILIZING ->
-        "Hold steady. Checking page stability and clarity."
-    LiveSessionState.READY ->
-        "Page ready. You can write one new dot."
-    LiveSessionState.CHANGE_OR_OCCLUSION ->
-        "Page change or occlusion detected. Keep the sheet still and clear your hand or pen."
-    LiveSessionState.CLEAR_CANDIDATE ->
-        "Checking a clear candidate mark. Hold steady."
-    LiveSessionState.TRACKING_LOST ->
-        "Part of the page is covered or outside the camera view. Move your hand clear and keep the whole sheet visible; no reset is needed unless the page itself changed."
-    LiveSessionState.UNCERTAIN ->
-        "Ink result is unclear or ambiguous. Clear the page, hold steady, or press Check now."
-    LiveSessionState.NEEDS_RESET ->
-        "Page moved or stayed out of registration. Press New sheet / Reset baseline; existing dots will become background."
+    LiveSessionState.SEARCHING -> "Looking for page"
+    LiveSessionState.STABILIZING -> "Hold steady"
+    LiveSessionState.READY -> "Page ready"
+    LiveSessionState.CHANGE_OR_OCCLUSION -> "Hold steady"
+    LiveSessionState.CLEAR_CANDIDATE -> "Checking dot"
+    LiveSessionState.TRACKING_LOST -> "Page not fully visible"
+    LiveSessionState.UNCERTAIN -> "Dot unclear"
+    LiveSessionState.NEEDS_RESET -> "Press New sheet"
 }
 
-private fun acceptedDotText(dot: ObservedDot): String {
+private fun compactDotText(dot: ObservedDot): String {
     val graph = dot.positionMm.toGraphPoint()
-    val classification = when (val classification = dot.classification) {
+    val kind = when (val classification = dot.classification) {
         is GridClassification.OnIntersection ->
             "intersection (${classification.intersection.gx}, ${classification.intersection.gy})"
         is GridClassification.BetweenIntersections -> "between intersections"
         is GridClassification.Outside -> "outside grid"
     }
-    return "Last accepted dot: page (${"%.1f".format(dot.positionMm.x)}, " +
-        "${"%.1f".format(dot.positionMm.y)}) mm; graph (${"%.2f".format(graph.gx)}, " +
-        "${"%.2f".format(graph.gy)}); $classification"
+    return "Last dot: (${"%.2f".format(graph.gx)}, ${"%.2f".format(graph.gy)}) · $kind"
 }

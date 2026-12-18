@@ -18,14 +18,12 @@ sealed interface SpeechEngineStatus {
 
     val visibleMessage: String
         get() = when (this) {
-            Initializing -> "Preparing the local English voice."
-            is Ready -> "Offline English voice ready: $voiceName."
+            Initializing -> "Preparing voice."
+            is Ready -> "Voice ready."
             is Unavailable ->
-                "Offline English voice unavailable: $reason. Install or configure an offline " +
-                    "English Text-to-Speech voice, then press Retry voice."
+                "Voice unavailable: $reason. Install an offline English voice, then Retry."
             is OfflineVoiceMissing ->
-                "No installed offline English voice was found: $reason. Install an offline " +
-                    "English Text-to-Speech voice in Android settings, then press Retry voice."
+                "No offline English voice found: $reason. Install one, then Retry."
         }
 
     val isReady: Boolean get() = this is Ready
@@ -59,8 +57,8 @@ data class SpeechSubmission(
 )
 
 data class SpeechConfig(
-    val alignmentRepeatIntervalNanos: Long = 4_000_000_000L,
-    val alignmentGapAfterMeaningfulNanos: Long = 5_000_000_000L,
+    val alignmentRepeatIntervalNanos: Long = 3_000_000_000L,
+    val alignmentGapAfterMeaningfulNanos: Long = 2_000_000_000L,
 )
 
 data class SpeechRequest(
@@ -68,6 +66,8 @@ data class SpeechRequest(
     val priority: SpeechPriority,
     val transitionKey: String? = null,
     val nowNanos: Long = 0L,
+    /** Transient guidance can be stopped immediately when the page/action resolves. */
+    val transient: Boolean = false,
 )
 
 /**
@@ -92,6 +92,7 @@ class SpeechController(
     private var lastAlignmentAtNanos: Long? = null
     private var lastMeaningfulAtNanos: Long? = null
     private var lastTransitionKey: String? = null
+    private var lastDispatchedTransient: Boolean = false
     private var utteranceCounter: Long = 0L
 
     fun submit(request: SpeechRequest): SpeechSubmission {
@@ -110,7 +111,7 @@ class SpeechController(
                     return SpeechSubmission(text = null, spoken = false, suppressed = true)
                 }
                 lastAlignmentAtNanos = request.nowNanos
-                return dispatch(request.text)
+                return dispatch(request.text, transient = true)
             }
 
             SpeechPriority.SAFETY,
@@ -125,7 +126,7 @@ class SpeechController(
                 }
                 lastMeaningfulText = request.text
                 lastMeaningfulAtNanos = request.nowNanos
-                return dispatch(request.text)
+                return dispatch(request.text, transient = request.transient)
             }
         }
     }
@@ -133,11 +134,20 @@ class SpeechController(
     fun repeatLast(): SpeechSubmission {
         val text = lastMeaningfulText
             ?: return SpeechSubmission(text = null, spoken = false, suppressed = true)
-        return dispatch(text)
+        return dispatch(text, transient = false)
+    }
+
+    /** Stops stale guidance immediately when the condition it described has cleared. */
+    fun stopTransient() {
+        if (lastDispatchedTransient) {
+            output.stop()
+            lastDispatchedTransient = false
+        }
     }
 
     fun pause() {
         isPaused = true
+        lastDispatchedTransient = false
         output.stop()
     }
 
@@ -146,15 +156,17 @@ class SpeechController(
     }
 
     fun shutdown() {
+        lastDispatchedTransient = false
         output.stop()
         output.shutdown()
     }
 
-    private fun dispatch(text: String): SpeechSubmission {
+    private fun dispatch(text: String, transient: Boolean): SpeechSubmission {
         lastDisplayedText = text
         val utteranceId = "gt-${++utteranceCounter}"
         output.stop()
         val spoken = output.speak(text, utteranceId)
+        lastDispatchedTransient = spoken && transient
         return SpeechSubmission(text = text, spoken = spoken, suppressed = false)
     }
 }

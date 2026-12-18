@@ -27,11 +27,9 @@ object AlignmentCuePolicy {
             }
         }
         return when {
-            status.largeForeground ->
-                "Hand, pen, or object is covering the page. Clear the page and keep the " +
-                    "whole sheet visible."
-            status.motionDetected -> "Page is moving. Hold steady."
-            status.blurry -> "Image is blurry or low light. Hold steady and keep the page flat."
+            status.largeForeground -> "Hand covering page."
+            status.motionDetected -> "Page moving. Hold steady."
+            status.blurry -> "Image blurry. Hold steady."
             else -> null
         }
     }

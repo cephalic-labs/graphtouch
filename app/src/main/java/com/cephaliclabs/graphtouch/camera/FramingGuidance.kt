@@ -26,18 +26,16 @@ sealed interface FramingCue {
     val text: String
 
     data class RotateUpright(val orientation: PageOrientation) : FramingCue {
-        override val text: String = "Rotate the page upright before moving it."
+        override val text: String = "Rotate page upright."
     }
 
     data object CornersNotClear : FramingCue {
-        override val text: String =
-            "I cannot clearly see all four page corners. Keep the whole page inside the camera " +
-                "view, hold steady, and adjust zoom if needed."
+        override val text: String = "Can't see all four corners. Hold steady or adjust zoom."
     }
 
     data class MovePage(val direction: PageMoveDirection) : FramingCue {
         override val text: String =
-            "Move the page slightly ${direction.name.lowercase(Locale.US)}."
+            "Move page ${direction.name.lowercase(Locale.US)}."
     }
 }
 

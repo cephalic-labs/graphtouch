@@ -28,6 +28,7 @@ class LiveSessionController(
     private var candidateFrames: Int = 0
     private var candidateDot: ObservedDot? = null
     private var trackingLostFrames: Int = 0
+    private var geometryLostFrames: Int = 0
     private var manualCheckPending: Boolean = false
     private var baselineActive: Boolean = false
     private var uncertaintyEmitted: Boolean = false
@@ -146,7 +147,23 @@ class LiveSessionController(
             candidateDot = null
             stableBaselineFrames = 0
             trackingLostFrames = 0
+            geometryLostFrames++
             val wasTrackingLost = state == LiveSessionState.TRACKING_LOST
+            if (!wasTrackingLost &&
+                geometryLostFrames < config.geometryLostConfirmFrames
+            ) {
+                state = LiveSessionState.CHANGE_OR_OCCLUSION
+                if (manualCheck) {
+                    events.add(
+                        LiveSessionEvent.CheckNowNotSafe(
+                            observation.frameId,
+                            observation.timestampNanos,
+                            "Page markers are missing or occluded. Keep the whole sheet visible.",
+                        ),
+                    )
+                }
+                return
+            }
             state = LiveSessionState.TRACKING_LOST
             if (!wasTrackingLost) {
                 events.add(
@@ -168,6 +185,7 @@ class LiveSessionController(
             }
             return
         }
+        geometryLostFrames = 0
 
         if (!observation.orientationUpright ||
             !observation.geometryStable ||
@@ -405,6 +423,7 @@ class LiveSessionController(
         candidateFrames = 0
         candidateDot = null
         trackingLostFrames = 0
+        geometryLostFrames = 0
         manualCheckPending = false
         uncertaintyEmitted = false
         lastFrameId = Long.MIN_VALUE

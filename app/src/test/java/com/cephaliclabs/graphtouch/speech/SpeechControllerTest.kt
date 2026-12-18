@@ -233,6 +233,41 @@ class SpeechControllerTest {
     }
 
     @Test
+    fun stopTransientStopsStaleGuidanceButNotExerciseFeedback() {
+        val output = FakeSpeechOutput()
+        val controller = SpeechController(
+            output,
+            SpeechConfig(
+                alignmentRepeatIntervalNanos = 0L,
+                alignmentGapAfterMeaningfulNanos = 0L,
+            ),
+        )
+        val guidance = controller.submit(
+            SpeechRequest(
+                text = "Can't see all four corners.",
+                priority = SpeechPriority.ALIGNMENT,
+                nowNanos = 0L,
+                transient = true,
+            ),
+        )
+        assertTrue(guidance.spoken)
+        val beforeStop = output.stopCount
+        controller.stopTransient()
+        assertTrue(output.stopCount > beforeStop)
+
+        controller.submit(
+            SpeechRequest(
+                text = "Correct.",
+                priority = SpeechPriority.EXERCISE,
+                nowNanos = 1_000_000_000L,
+            ),
+        )
+        val afterFeedback = output.stopCount
+        controller.stopTransient()
+        assertEquals(afterFeedback, output.stopCount)
+    }
+
+    @Test
     fun unavailableOfflineVoiceStillShowsCueVisiblyWithoutClaimingSpeech() {
         val output = FakeSpeechOutput(
             initialStatus = SpeechEngineStatus.OfflineVoiceMissing("no installed voice"),

@@ -32,7 +32,7 @@ class FramingGuidanceTest {
             assertEquals(expected, FramingGuidance.orientationOf(rotated))
             val cue = FramingGuidance.cueFor(rotated)
             assertTrue(cue is FramingCue.RotateUpright)
-            assertEquals("Rotate the page upright before moving it.", cue?.text)
+            assertEquals("Rotate page upright.", cue?.text)
         }
     }
 
@@ -43,7 +43,7 @@ class FramingGuidanceTest {
         assertEquals(PageOrientation.UPRIGHT, FramingGuidance.orientationOf(oneMarker))
         assertEquals(FramingCue.CornersNotClear, FramingGuidance.cueFor(oneMarker))
         assertTrue(
-            FramingCue.CornersNotClear.text.contains("all four page corners"),
+            FramingCue.CornersNotClear.text.contains("all four corners"),
         )
         assertTrue(!FramingCue.CornersNotClear.text.contains("Centre"))
     }

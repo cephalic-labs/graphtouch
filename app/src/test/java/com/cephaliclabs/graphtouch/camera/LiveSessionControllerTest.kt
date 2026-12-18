@@ -13,6 +13,7 @@ class LiveSessionControllerTest {
         baselineStableFrames = 3,
         candidateStableFrames = 2,
         candidatePositionToleranceMm = 2.0,
+        geometryLostConfirmFrames = 1,
         maxTrackingLostFrames = 3,
     )
 
@@ -370,6 +371,32 @@ class LiveSessionControllerTest {
             obs(secondFrame++, second.generation, ink = InkObservation.OneDot(target)),
         )
         assertTrue(manualRejected.single() is LiveSessionEvent.CheckNowNotSafe)
+    }
+
+    @Test
+    fun singleFrameGeometryGlitchDoesNotEmitTrackingLost() {
+        val controller = LiveSessionController(
+            LiveSessionConfig(
+                baselineStableFrames = 3,
+                candidateStableFrames = 2,
+                candidatePositionToleranceMm = 2.0,
+                geometryLostConfirmFrames = 2,
+                maxTrackingLostFrames = 8,
+            ),
+        )
+        var frame = establishBaseline(controller)
+        assertTrue(
+            controller.onObservation(
+                obs(frame++, controller.generation, geometryReliable = false),
+            ).isEmpty(),
+        )
+        assertEquals(LiveSessionState.CHANGE_OR_OCCLUSION, controller.state)
+        assertTrue(
+            controller.onObservation(
+                obs(frame++, controller.generation, ink = InkObservation.NoNewInk),
+            ).isEmpty(),
+        )
+        assertEquals(LiveSessionState.READY, controller.state)
     }
 
     @Test

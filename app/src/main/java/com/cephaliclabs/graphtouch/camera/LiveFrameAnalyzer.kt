@@ -32,6 +32,8 @@ import org.opencv.core.Mat
 class LiveFrameAnalyzer(
     private val rectificationConfig: RectificationConfig = RectificationConfig(
         ransacReprojectionThresholdMm = 2.4,
+        maxReprojectionErrorMm = 3.0,
+        minInliersPerMarker = 3,
     ),
     private val inkConfig: InkDetectionConfig = InkDetectionConfig(),
     private val inspectionConfig: LiveFrameInspectionConfig = LiveFrameInspectionConfig(),

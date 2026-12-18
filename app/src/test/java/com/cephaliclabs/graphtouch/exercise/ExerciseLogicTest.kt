@@ -25,15 +25,15 @@ class ExerciseLogicTest {
         val first = ExerciseLogic.onPageReady(state)
         state = first.state
         assertTrue(first.spokenText.contains("Target minus two, four"))
-        assertTrue(first.spokenText.contains("From the origin, move four squares up and two squares left"))
-        assertTrue(first.spokenText.contains("Place one new dot"))
+        assertTrue(first.spokenText.contains("From origin: four squares up and two squares left"))
+        assertTrue(first.spokenText.contains("Draw one dot"))
         assertTrue(state.originDirectionsSpoken)
 
         val second = ExerciseLogic.onPageReady(state)
         state = second.state
-        assertFalse(second.spokenText.contains("From the origin"))
+        assertFalse(second.spokenText.contains("From origin"))
         assertTrue(second.spokenText.contains("Target minus two, four"))
-        assertTrue(second.spokenText.contains("Place one new dot"))
+        assertTrue(second.spokenText.contains("Draw one dot"))
     }
 
     @Test
@@ -44,8 +44,7 @@ class ExerciseLogicTest {
         val wrong = ExerciseLogic.onDotAccepted(state, dotAt(-1.0, 4.0))
         state = wrong.state
         assertEquals(
-            "Your dot is at minus one, four. Move one square left, then place a new dot on " +
-                "minus two, four. Do not erase your first mark.",
+            "At minus one, four. Move one square left and draw again.",
             wrong.spokenText,
         )
         assertEquals(GridIntersection(-1, 4), state.lastAcceptedMark)
@@ -55,7 +54,7 @@ class ExerciseLogicTest {
 
         val correct = ExerciseLogic.onDotAccepted(state, dotAt(-2.0, 4.0))
         state = correct.state
-        assertEquals("Minus two, four. Correct.", correct.spokenText)
+        assertEquals("Correct.", correct.spokenText)
         assertEquals(GridIntersection(-2, 4), state.lastAcceptedMark)
         assertTrue(state.targetReached)
         assertEquals(ExerciseMode.START_PRACTICE, state.mode)
@@ -68,13 +67,12 @@ class ExerciseLogicTest {
         val wrong = ExerciseLogic.onDotAccepted(state, dotAt(-1.0, 5.0))
         state = wrong.state
         assertEquals(
-            "Your dot is at minus one, five. Move one square left and one square down, then " +
-                "place a new dot on minus two, four. Do not erase your first mark.",
+            "At minus one, five. Move one square left and one square down and draw again.",
             wrong.spokenText,
         )
         assertEquals(GridIntersection(-1, 5), state.lastAcceptedMark)
         val correct = ExerciseLogic.onDotAccepted(state, dotAt(-2.0, 4.0))
-        assertEquals("Minus two, four. Correct.", correct.spokenText)
+        assertEquals("Correct.", correct.spokenText)
     }
 
     @Test
@@ -88,17 +86,17 @@ class ExerciseLogicTest {
 
         val intersection = ExerciseLogic.onDotAccepted(state, dotAt(-2.0, 4.0))
         state = intersection.state
-        assertEquals("Your dot is at minus two, four.", intersection.spokenText)
+        assertEquals("At minus two, four.", intersection.spokenText)
         assertFalse(intersection.spokenText.contains("Correct"))
 
         val between = ExerciseLogic.onDotAccepted(state, dotAt(-1.5, 4.0))
         state = between.state
-        assertTrue(between.spokenText.startsWith("Your dot is between grid intersections"))
+        assertTrue(between.spokenText.startsWith("Between intersections:"))
         assertTrue(between.spokenText.contains("minus one point five, four"))
         assertFalse(between.spokenText.contains("Correct"))
 
         val outside = ExerciseLogic.onDotAccepted(state, dotAt(-4.15, 4.0))
-        assertTrue(outside.spokenText.startsWith("Your dot is outside the grid"))
+        assertTrue(outside.spokenText.startsWith("Outside grid:"))
         assertFalse(outside.spokenText.contains("Correct"))
     }
 
@@ -109,15 +107,14 @@ class ExerciseLogicTest {
 
         val between = ExerciseLogic.onDotAccepted(state, dotAt(-1.5, 4.0))
         state = between.state
-        assertTrue(between.spokenText.contains("between grid intersections"))
-        assertTrue(between.spokenText.contains("It is not on a target"))
-        assertTrue(between.spokenText.contains("Place a new dot on minus two, four"))
+        assertTrue(between.spokenText.contains("Between intersections"))
+        assertTrue(between.spokenText.contains("Draw on minus two, four"))
         assertFalse(between.spokenText.contains("Correct"))
         assertFalse(state.targetReached)
 
         val outside = ExerciseLogic.onDotAccepted(state, dotAt(-4.15, 4.0))
-        assertTrue(outside.spokenText.contains("outside the grid"))
-        assertTrue(outside.spokenText.contains("Place a new dot on minus two, four"))
+        assertTrue(outside.spokenText.contains("Outside grid"))
+        assertTrue(outside.spokenText.contains("Draw on minus two, four"))
         assertFalse(outside.spokenText.contains("Correct"))
         assertFalse(outside.state.targetReached)
     }
@@ -130,15 +127,14 @@ class ExerciseLogicTest {
         )
         val ready = ExerciseLogic.onPageReady(state)
         state = ready.state
-        assertFalse(ready.spokenText.contains("From the origin"))
+        assertFalse(ready.spokenText.contains("From origin"))
         assertFalse(ready.spokenText.contains("move four squares"))
         assertTrue(ready.spokenText.contains("Target minus two, four"))
 
         val wrong = ExerciseLogic.onDotAccepted(state, dotAt(-1.0, 4.0))
         state = wrong.state
         assertEquals(
-            "Your dot is at minus one, four. Place a new dot on minus two, four. " +
-                "Do not erase your first mark.",
+            "At minus one, four. Draw on minus two, four.",
             wrong.spokenText,
         )
         assertFalse(wrong.spokenText.contains("Move"))
@@ -149,8 +145,7 @@ class ExerciseLogicTest {
         assertEquals("Movement directions on.", enabled.spokenText)
         val wrongAgain = ExerciseLogic.onDotAccepted(state, dotAt(-1.0, 5.0))
         assertEquals(
-            "Your dot is at minus one, five. Move one square left and one square down, then " +
-                "place a new dot on minus two, four. Do not erase your first mark.",
+            "At minus one, five. Move one square left and one square down and draw again.",
             wrongAgain.spokenText,
         )
         val disabled = ExerciseLogic.setDirectionsEnabled(wrongAgain.state, false)
@@ -196,8 +191,7 @@ class ExerciseLogicTest {
         )
         val ready = ExerciseLogic.onPageReady(state)
         assertTrue(ready.spokenText.contains("Target zero, zero."))
-        assertTrue(ready.spokenText.contains("The target is the origin."))
-        assertFalse(ready.spokenText.contains("From the origin, move ."))
-        assertFalse(ready.spokenText.contains("move  "))
+        assertTrue(ready.spokenText.contains("Target is the origin."))
+        assertFalse(ready.spokenText.contains("From origin: ."))
     }
 }

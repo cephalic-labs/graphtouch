@@ -43,22 +43,22 @@ object ExerciseLogic {
     fun onPageReady(state: ExerciseState): ExerciseResponse {
         val text = when {
             state.mode == ExerciseMode.CHECK_A_POINT ->
-                "Page ready. Check a point. Place one new dot and remove your hand."
+                "Ready. Draw one dot."
             !state.originDirectionsSpoken -> buildString {
-                append("Page ready. Guided practice. Target ")
+                append("Ready. Target ")
                 append(SpokenText.coordinate(state.target.gx, state.target.gy))
                 append(". ")
                 if (state.directionsEnabled) {
                     val movement = originMovementFragment(state.target.gx, state.target.gy)
                     if (movement.isBlank()) {
-                        append("The target is the origin. ")
+                        append("Target is the origin. ")
                     } else {
-                        append("From the origin, move ")
+                        append("From origin: ")
                         append(movement)
                         append(". ")
                     }
                 }
-                append("Place one new dot and remove your hand.")
+                append("Draw one dot.")
             }
             else -> {
                 val targetReminder =
@@ -67,7 +67,7 @@ object ExerciseLogic {
                     } else {
                         ""
                     }
-                "Page ready.$targetReminder Place one new dot and remove your hand."
+                "Ready.$targetReminder Draw one dot."
             }
         }
         return ExerciseResponse(
@@ -150,14 +150,11 @@ object ExerciseLogic {
     ): ExerciseResponse {
         val text = when (classification) {
             is GridClassification.OnIntersection ->
-                "Your dot is at " +
-                    "${SpokenText.coordinate(classification.intersection.gx, classification.intersection.gy)}."
+                "At ${SpokenText.coordinate(classification.intersection.gx, classification.intersection.gy)}."
             is GridClassification.BetweenIntersections ->
-                "Your dot is between grid intersections, at " +
-                    "${SpokenText.coordinate(classification.continuousGraphPoint)}."
+                "Between intersections: ${SpokenText.coordinate(classification.continuousGraphPoint)}."
             is GridClassification.Outside ->
-                "Your dot is outside the grid, at " +
-                    "${SpokenText.coordinate(classification.continuousGraphPoint)}."
+                "Outside grid: ${SpokenText.coordinate(classification.continuousGraphPoint)}."
         }
         return ExerciseResponse(
             state = state.copy(targetReached = false, lastAcceptedMark = null),
@@ -177,25 +174,21 @@ object ExerciseLogic {
                 targetReached = reached,
             )
             val text = if (reached) {
-                val coordinate = SpokenText.coordinate(state.target.gx, state.target.gy)
-                    .replaceFirstChar { it.uppercase() }
-                "$coordinate. Correct."
+                "Correct."
             } else {
-                val base = "Your dot is at " +
-                    "${SpokenText.coordinate(actual.gx, actual.gy)}."
+                val base = "At ${SpokenText.coordinate(actual.gx, actual.gy)}."
                 val targetText = SpokenText.coordinate(state.target.gx, state.target.gy)
                 if (state.directionsEnabled) {
                     val dx = state.target.gx - actual.gx
                     val dy = state.target.gy - actual.gy
                     val movement = SpokenText.movementFragment(dx, dy)
                     if (movement.isNotBlank()) {
-                        "$base Move $movement, then place a new dot on $targetText. " +
-                            "Do not erase your first mark."
+                        "$base Move $movement and draw again."
                     } else {
-                        "$base Place a new dot on $targetText. Do not erase your first mark."
+                        "$base Draw on $targetText."
                     }
                 } else {
-                    "$base Place a new dot on $targetText. Do not erase your first mark."
+                    "$base Draw on $targetText."
                 }
             }
             ExerciseResponse(updated, text)
@@ -203,26 +196,25 @@ object ExerciseLogic {
 
         is GridClassification.BetweenIntersections -> {
             val targetCue = if (state.directionsEnabled) {
-                " Place a new dot on ${SpokenText.coordinate(state.target.gx, state.target.gy)}."
+                "Draw on ${SpokenText.coordinate(state.target.gx, state.target.gy)}."
             } else {
-                " Place a new dot on an intersection."
+                "Draw on an intersection."
             }
             ExerciseResponse(
                 state.copy(targetReached = false, lastAcceptedMark = null),
-                "Your dot is between grid intersections. It is not on a target.$targetCue " +
-                    "Do not erase the first mark.",
+                "Between intersections. $targetCue",
             )
         }
 
         is GridClassification.Outside -> {
             val targetCue = if (state.directionsEnabled) {
-                " Place a new dot on ${SpokenText.coordinate(state.target.gx, state.target.gy)}."
+                "Draw on ${SpokenText.coordinate(state.target.gx, state.target.gy)}."
             } else {
-                " Place a new dot inside the grid."
+                "Draw inside the grid."
             }
             ExerciseResponse(
                 state.copy(targetReached = false, lastAcceptedMark = null),
-                "Your dot is outside the grid.$targetCue Do not erase the first mark.",
+                "Outside grid. $targetCue",
             )
         }
     }
