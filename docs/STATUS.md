@@ -140,8 +140,8 @@ The smoke probe generates `DICT_4X4_50` tag `0` into a white quiet-zone canvas a
 
 - **APK path**: `app/build/outputs/apk/debug/app-debug.apk`
 - **Size**: `206,762,311` bytes
-- **SHA-256**: `eef5b99241a12df6a97af37e592e596b8a33742ebe27610dc16f56db657ebeb7`
-- **Version**: `versionCode = 7`, `versionName = "0.6.2-phase06"`
+- **SHA-256**: `1f601e5a7140ece1aeb0bd9b4041790a023f698379f07979c5b7d5272c9b0cb8`
+- **Version**: `versionCode = 8`, `versionName = "0.6.3-phase06"`
 - **Signing**: debug-signed (APK Signature Scheme v2 verified), not a release evaluation APK
 - **AndroidTest APK**: `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`
 - **Permissions verified after rebuild**: only `android.permission.CAMERA` plus AndroidX signature-level `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`; no `INTERNET` or `ACCESS_NETWORK_STATE`; no PDFs/test-key/assets packaged.
@@ -487,13 +487,19 @@ specification.
     - Command: `ANDROID_SERIAL=db67b538 adb devices -l`
     - Outcome: no devices attached (`adb: device 'db67b538' not found`). Initial Phase 06 implementation was therefore verified only on host.
 
-25. **Live phone retest logs and `0.6.2-phase06` hand-grace/alignment fix**
+25. **`0.6.3-phase06` hand-detection/visibility fix after user retest**
+    - User reported `0.6.2-phase06` still waited after drawing, then said the hand was hiding after the hand was removed, and gave no dot feedback.
+    - Root cause: `0.6.2` treated any post-baseline `rectificationFailure` (missing markers with known orientation) as `handActive`, so a page that was not fully visible after the hand left stayed in the 10-second hand-hiding wait forever and dot scoring stayed suspended. UI also suppressed uncertain feedback for a full 10 s even when the hand was no longer covering the page.
+    - Fix: `handActive` now only means `status.largeForeground == true` (known hand/object covering the page, 10 s hint). Missing-marker visibility failure is a separate 4 s `VISIBILITY_BLOCKED` grace with a neutral `I cannot see the whole page. If your hand is clear, centre the page under the camera and keep all four corners visible. No reset is needed.` cue. When markers return, grace resets immediately so the dot is scored without waiting. Uncertain timing remains independent; manual Check now resets its timer and speaks immediately. Added debug logging for rectification failure/orientation/framing cue and voice-grace state for the next live test.
+    - Outcome: **97 JVM tests, 0 failures**; lint 0 errors, 10 warnings; APK `versionCode=8`, `versionName=0.6.3-phase06`, size `206,762,311` bytes, SHA-256 `1f601e5a7140ece1aeb0bd9b4041790a023f698379f07979c5b7d5272c9b0cb8`; installed on `db67b538`, logcat cleared and app launched for retest.
+
+26. **Live phone retest logs and `0.6.2-phase06` hand-grace/alignment fix**
     - User tested `0.6.1-phase06` live while host watched `adb logcat` (`GraphTouchCamera`). Logs showed accurate accepted dots at `(1.99,-2.97)`, `(-2.01,3.99)`, `(-2.01,-0.97)`, `(-1.00,1.99)`, hand/palm covering page (`largeFg=true`) recovering without reset, and one registration reset around `14:40:14` where raw-profile `corrX` dropped to `~0.5` while sharp.
     - User requested: keep "centre the page" guidance silent while the hand is drawing; wait up to 10 s for drawing, then say the hand is hiding the page; if the page remains unclear after hand removal, say the page is not clear. User also flagged that blind students cannot reliably count exact grid squares from the origin without live guidance; this is recorded as the next accessibility design issue (pen/pointer live guidance in Phase 07, separate from ink-only measurement).
     - Fixes: `LivePageRegistration` returns to illumination-resistant dark-line curvature profiles with subpixel correlation/bilinear translation; new pure `LiveInteractionGrace` delays hand/unclear speech (10 s hand hint, 18 s page-after-hand hint, 10 s unclear hint); UI suppresses alignment/framing and uncertain/tracking-lost chatter while hand/occlusion is active, exposes waiting status, resets grace on accepted dot/page ready/reset/restart, and speaks clarity/framing cues only after the hand clears.
     - Outcome: **96 JVM tests, 0 failures**; lint 0 errors, 10 warnings; APK `versionCode=7`, `versionName=0.6.2-phase06`, size `206,762,311` bytes, SHA-256 `eef5b99241a12df6a97af37e592e596b8a33742ebe27610dc16f56db657ebeb7`; permissions only `CAMERA` + AndroidX internal; no PDFs/test-key/assets; installed on phone `db67b538` (`versionCode=7`, `0.6.2-phase06`). Live retest pending.
 
-26. **Phone logcat from user live test and `0.6.1-phase06` fix verification**
+27. **Phone logcat from user live test and `0.6.1-phase06` fix verification**
     - User installed `0.6.0-phase06`, tested live, and reported looping "centre the page" voice, repeated speech with no stop, coordinates read but unclear next action.
     - Host logcat (`adb logcat -d -s GraphTouchCamera:V`) showed accepted dots at graph `(2.98, 1.99)` and `(-1.00, 3.98)`, followed by alternating `MISREGISTERED_FRAME` / `BROAD_CHANGE` frames and repeated `TrackingLost` events with small shifts such as `(0,1)` corr `(0.979,0.900)`. Root cause: live alignment was integer-only and InkDetector rejected residual subpixel registration; one-frame registration failures emitted repeated safety speech; alignment cues could repeat and interrupt exercise speech.
     - Fixes: raw-profile subpixel correlation + bilinear translation in `LivePageRegistration`; `LiveSessionConfig.registrationLostConfirmFrames = 2`, default `maxTrackingLostFrames = 8`; controller silent hold on transient registration jitter; one-shot alignment dedupe (`onAlignmentCue`/`onAlignmentClear`); alignment suppressed while `SpeechOutput.isSpeaking` and 5 s post-meaningful gap; TTS `UtteranceProgressListener`; clearer guided wording (`Move ..., then place a new dot on ..., Do not erase your first mark.`); Repeat/Pause/Resume moved below voice guidance card.
@@ -526,7 +532,7 @@ specification.
 - Real physical blank-worksheet + one-dot photo pair passed `LocalRealInkPairTest` (`tests="1" failures="0" errors="0" skipped="0"`): `OneDot` at `(84.9784, 68.4483)` mm, graph `(-1.0011, 4.0026)`, classification `OnIntersection(-1,4)`, radial error `0.0560 mm`. Photos were supplied outside Git, loaded from app-local `ink-pairs/`, and local copies removed afterward.
 - App shell cold launch and home screen were previously verified on this phone; TalkBack on device and physical 100 mm print-bar calibration remain pending.
 - **Phase 05 live camera**: rear preview `1440×1080`, analysis `1280×960`, Y-plane stride/rotation path verified with `PageReady`/`DotAccepted` logs; user also tested live drawing and reported occlusion-reset/multi-dot behavior; occlusion/NEEDS_RESET and subpixel jitter fixes built and installed; user chose Option A (strict 4-marker validation, voice framing in Phase 06, 1–2 covered markers never reset). Final live retest pending.
-- **Phase 06 voice/framing**: initial implementation was not device-tested; user later tested `0.6.0-phase06` live and reported repeated "centre the page" speech and unclear next action. Phone logcat confirmed accepted dots with accurate coordinates plus repeated `MISREGISTERED_FRAME`/`TrackingLost` churn. `0.6.1-phase06` fix built and installed on `db67b538`; final live voice/TalkBack retest pending. TalkBack routing, offline-voice retry, rotated/missing-marker cues, and live guided/free feedback still need physical confirmation.
+- **Phase 06 voice/framing**: initial implementation was not device-tested; user later tested live across `0.6.0`–`0.6.2`. `0.6.3-phase06` fixes false hand-hiding waits after hand removal and separates missing-marker visibility clues from hand occlusion; installed and launched on `db67b538` for live retest. TalkBack routing, offline-voice retry, rotated/missing-marker cues, and final guided/free verification still need physical confirmation.
 
 ### 5.3 User Observations
 

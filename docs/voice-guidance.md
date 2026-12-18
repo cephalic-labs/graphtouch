@@ -147,14 +147,20 @@ Pure coordinator between live session events, `ExerciseLogic`, and `SpeechContro
   and uses a longer default reset threshold, so transient noisy frames stay silent and
   scoring is withheld safely in the meantime.
 - `LiveInteractionGrace` controls writing-time silence:
-  - While a hand/pen covers the page or markers are temporarily occluded, framing and
-    "centre the page" cues are held back.
-  - Up to 10 seconds are given to draw; if the hand is still there at 10 s one hint says
+  - Known hand/object coverage (`largeForeground`) holds framing cues and gives up to 10 s
+    to draw; if it persists, one hint says
     `Your hand is hiding the page. Take your time to draw the dot, then move your hand clear.`
-  - If the occlusion persists a further 8 s, one follow-up says the page is not clear or not
-    centred when the hand is clear.
+    with one further page-not-clear follow-up after 8 more seconds.
+  - Missing markers/rectification failure is handled separately from hand coverage: after a
+    short 4 s visibility grace it gives one neutral cue,
+    `I cannot see the whole page. If your hand is clear, centre the page under the camera
+    and keep all four corners visible. No reset is needed.` This prevents falsely saying the
+    hand is hiding after the hand has been removed.
+  - As soon as the full page is visible again, the grace resets and dot scoring proceeds
+    immediately.
   - Uncertain/faint change frames during writing are also quiet for up to 10 s; only if the
     page remains unclear after that does the app say it cannot read a clear dot yet.
+    Manual **Check now** resets that timer and answers immediately.
   - When the hand clears, framing/rotation/clarity cues speak normally once per condition.
   - Page-ready, dot-accepted, baseline reset, and camera restart reset the grace episode.
 - Accessibility design note: exact "move N squares" placement from the origin is difficult
@@ -185,13 +191,13 @@ view coordinates; the stand should have a stable orientation reference for the s
 
 ## 5. Verification Status
 
-- **Host JVM tests**: 96 total, 0 failures, including Phase 06 suites/fixes:
+- **Host JVM tests**: 97 total, 0 failures, including Phase 06 suites/fixes:
   `SpokenTextTest` (3), `ExerciseLogicTest` (8), `SpeechControllerTest` (6),
   `ExerciseVoiceSessionTest` (7), `AlignmentCuePolicyTest` (4), `FramingGuidanceTest` (3),
-  `LiveInteractionGraceTest` (5), `LivePageRegistrationTest` (3 incl. subpixel +
+  `LiveInteractionGraceTest` (6), `LivePageRegistrationTest` (3 incl. subpixel +
   `InkDetector` no-false-misregistration), plus rotated/transient-registration regressions
   in `LiveSessionControllerTest` (12).
-- **Host build/lint**: debug APK built (`versionCode=7`, `versionName=0.6.2-phase06`);
+- **Host build/lint**: debug APK built (`versionCode=8`, `versionName=0.6.3-phase06`);
   lint `0 errors, 10 warnings` (pinned dependency updates + pre-existing `mipmap-anydpi-v26`
   notice); merged APK permissions contain only `CAMERA` plus AndroidX signature permission;
   no `INTERNET`/`ACCESS_NETWORK_STATE`; no PDFs/test-key/assets packaged.
