@@ -1,7 +1,7 @@
 # GraphTouch Project Status
 
 **Current Phase**: Phase 06 — Make the Exercise Usable by Ear (**Implementation + host JVM tests/lint/APK build complete; device/live voice + physical retest pending**)
-**Repository base**: branch `phase-06-accessible-voice` from `phase-05-live-camera` (`63b384d`); no pushes made
+**Repository base**: branch `phase-06-accessible-voice` from `phase-05-live-camera` (`63b384d`) with Phase 06 changes committed; no pushes made
 **Last updated**: 2026-12-18
 
 ---
@@ -526,7 +526,7 @@ specification.
 
 ## 6. Changed Files
 
-### Phase 06 (branch `phase-06-accessible-voice`)
+### Phase 06 (committed on branch `phase-06-accessible-voice`)
 
 Created:
 - `app/src/main/java/com/cephaliclabs/graphtouch/speech/SpokenText.kt`
