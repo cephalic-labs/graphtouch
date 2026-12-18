@@ -119,10 +119,13 @@ Pure coordinator between live session events, `ExerciseLogic`, and `SpeechContro
 - `FramingCue`:
   - Rotated page: `Rotate the page upright before moving it.` Physical movement directions
     are withheld until orientation is upright.
-  - Unknown orientation or no markers: `Centre the page under the camera.`
+  - Unknown orientation, no markers, or a non-clean partial set of corners:
+    `I cannot clearly see all four page corners. Keep the whole page inside the camera view,
+    hold steady, and adjust zoom if needed.` This avoids telling a student to centre an
+    already-visible page when marker detection is the real issue.
   - Reliably upright page missing a clean left/right column or top/bottom row: conservative
     single-direction cue such as `Move the page slightly right.` (only before a baseline is
-    active; ambiguous/diagonal missing sets still say `Centre the page under the camera.`).
+    active; ambiguous/diagonal missing sets use the corners-not-clear cue).
 - The analyzer reports `framingCue`/`pageOrientation` in `LiveFrameStatus`; rectification
   failures probe detected markers so orientation and framing cues remain available when
   markers are missing/occluded.
@@ -182,10 +185,15 @@ view coordinates; the stand should have a stable orientation reference for the s
   TalkBack navigation.
 - **Voice guidance** card shows the last spoken message visibly even when speech is
   unavailable, plus current target/result and paused state.
-- Controls: **Repeat**, **Pause voice / Resume voice**, **Target left/right/up/down**,
-  **Movement directions: on/off**, **Check now**, **New sheet / Reset baseline** with
-  confirmation dialog, **Retry voice** when offline voice is missing/unavailable, and
-  **Back**.
+- Controls: **Repeat**, **Pause voice / Resume voice**, **Zoom out / Zoom in / Reset zoom**
+  with visible `Camera zoom: N.Nx` status (1.3× steps via CameraX camera zoom; works for both
+  preview and analysis, and framing checks still require all four page corners in view),
+  **Target left/right/up/down**, **Movement directions: on/off**, **Check now**,
+  **New sheet / Reset baseline** with confirmation dialog, **Retry voice** when offline
+  voice is missing/unavailable, and **Back**.
+- Live marker detection uses subpixel ArUco corner refinement and a slightly wider adaptive
+  threshold/perimeter range; live-only rectification uses a 2.4 mm RANSAC threshold while
+  retaining strict four-marker validation and still-image defaults.
 - Live events are wired to `ExerciseVoiceSession`; framing/clarity alignment cues are
   throttled through `SpeechController`; `Shutdown` stops/releases TTS when leaving the screen.
 
@@ -197,7 +205,7 @@ view coordinates; the stand should have a stable orientation reference for the s
   `LiveInteractionGraceTest` (6), `LivePageRegistrationTest` (3 incl. subpixel +
   `InkDetector` no-false-misregistration), plus rotated/transient-registration regressions
   in `LiveSessionControllerTest` (12).
-- **Host build/lint**: debug APK built (`versionCode=8`, `versionName=0.6.3-phase06`);
+- **Host build/lint**: debug APK built (`versionCode=9`, `versionName=0.6.4-phase06`);
   lint `0 errors, 10 warnings` (pinned dependency updates + pre-existing `mipmap-anydpi-v26`
   notice); merged APK permissions contain only `CAMERA` plus AndroidX signature permission;
   no `INTERNET`/`ACCESS_NETWORK_STATE`; no PDFs/test-key/assets packaged.
