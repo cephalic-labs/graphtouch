@@ -40,7 +40,7 @@ object CameraAccessPolicy {
             CameraAccessState.NOT_REQUESTED ->
                 "Camera access has not been requested yet. Choose an action to continue."
             CameraAccessState.GRANTED ->
-                "Camera permission granted. No camera preview or dot detection is active yet."
+                "Camera permission granted. Choose an action to open the live camera."
             CameraAccessState.DENIED ->
                 "Camera access is denied. Choose an action to try again, or open app settings to allow Camera."
         }
