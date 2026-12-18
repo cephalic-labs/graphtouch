@@ -13,11 +13,13 @@ package com.cephaliclabs.graphtouch.speech
 class LiveInteractionGrace(
     private val handHintDelayNanos: Long = 10_000_000_000L,
     private val pageAfterHandDelayNanos: Long = 8_000_000_000L,
+    private val visibilityHintDelayNanos: Long = 4_000_000_000L,
     private val unclearHintDelayNanos: Long = 10_000_000_000L,
 ) {
     enum class Decision {
         NONE,
         HAND_HIDING,
+        VISIBILITY_BLOCKED,
         PAGE_NOT_CLEAR_AFTER_HAND,
         UNCLEAR,
     }
@@ -25,6 +27,8 @@ class LiveInteractionGrace(
     private var handSinceNanos: Long? = null
     private var handHintSpoken: Boolean = false
     private var pageAfterHandHintSpoken: Boolean = false
+    private var visibilitySinceNanos: Long? = null
+    private var visibilityHintSpoken: Boolean = false
     private var unclearSinceNanos: Long? = null
     private var unclearHintSpoken: Boolean = false
 
@@ -32,6 +36,7 @@ class LiveInteractionGrace(
         nowNanos: Long,
         handActive: Boolean,
         unclearActive: Boolean,
+        visibilityActive: Boolean = false,
     ): Decision {
         var decision = Decision.NONE
         if (!handActive) {
@@ -51,6 +56,21 @@ class LiveInteractionGrace(
             ) {
                 pageAfterHandHintSpoken = true
                 decision = Decision.PAGE_NOT_CLEAR_AFTER_HAND
+            }
+        }
+
+        if (!visibilityActive || handActive) {
+            visibilitySinceNanos = null
+            visibilityHintSpoken = false
+        } else {
+            val since = visibilitySinceNanos ?: nowNanos.also { visibilitySinceNanos = it }
+            if (
+                decision == Decision.NONE &&
+                !visibilityHintSpoken &&
+                nowNanos - since >= visibilityHintDelayNanos
+            ) {
+                visibilityHintSpoken = true
+                decision = Decision.VISIBILITY_BLOCKED
             }
         }
 
@@ -76,6 +96,13 @@ class LiveInteractionGrace(
         handSinceNanos = null
         handHintSpoken = false
         pageAfterHandHintSpoken = false
+        visibilitySinceNanos = null
+        visibilityHintSpoken = false
+        unclearSinceNanos = null
+        unclearHintSpoken = false
+    }
+
+    fun resetUnclear() {
         unclearSinceNanos = null
         unclearHintSpoken = false
     }

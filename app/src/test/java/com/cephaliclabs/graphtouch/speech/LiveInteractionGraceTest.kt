@@ -103,6 +103,69 @@ class LiveInteractionGraceTest {
     }
 
     @Test
+    fun blockedVisibilityWaitsBrieflyThenGivesOneCentreCue() {
+        val grace = LiveInteractionGrace()
+        assertEquals(
+            LiveInteractionGrace.Decision.NONE,
+            grace.update(
+                nowNanos = 0L,
+                handActive = false,
+                unclearActive = false,
+                visibilityActive = true,
+            ),
+        )
+        assertEquals(
+            LiveInteractionGrace.Decision.NONE,
+            grace.update(
+                nowNanos = 3_999_999_999L,
+                handActive = false,
+                unclearActive = false,
+                visibilityActive = true,
+            ),
+        )
+        assertEquals(
+            LiveInteractionGrace.Decision.VISIBILITY_BLOCKED,
+            grace.update(
+                nowNanos = 4_000_000_000L,
+                handActive = false,
+                unclearActive = false,
+                visibilityActive = true,
+            ),
+        )
+        assertEquals(
+            LiveInteractionGrace.Decision.NONE,
+            grace.update(
+                nowNanos = 5_000_000_000L,
+                handActive = false,
+                unclearActive = false,
+                visibilityActive = true,
+            ),
+        )
+        // Markers visible again resets, so a later visibility loss gets a fresh cue.
+        grace.update(
+            nowNanos = 6_000_000_000L,
+            handActive = false,
+            unclearActive = false,
+            visibilityActive = false,
+        )
+        grace.update(
+            nowNanos = 7_000_000_000L,
+            handActive = false,
+            unclearActive = false,
+            visibilityActive = true,
+        )
+        assertEquals(
+            LiveInteractionGrace.Decision.VISIBILITY_BLOCKED,
+            grace.update(
+                nowNanos = 11_000_000_000L,
+                handActive = false,
+                unclearActive = false,
+                visibilityActive = true,
+            ),
+        )
+    }
+
+    @Test
     fun resetClearsEpisodeState() {
         val grace = LiveInteractionGrace()
         grace.update(nowNanos = 0L, handActive = true, unclearActive = false)

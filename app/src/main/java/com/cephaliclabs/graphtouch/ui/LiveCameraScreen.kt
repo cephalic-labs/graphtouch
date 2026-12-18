@@ -47,7 +47,6 @@ import com.cephaliclabs.graphtouch.camera.LiveFrameStatus
 import com.cephaliclabs.graphtouch.camera.LiveSessionEvent
 import com.cephaliclabs.graphtouch.camera.LiveSessionState
 import com.cephaliclabs.graphtouch.camera.ObservedDot
-import com.cephaliclabs.graphtouch.camera.PageOrientation
 import com.cephaliclabs.graphtouch.exercise.ExerciseLogic
 import com.cephaliclabs.graphtouch.exercise.ExerciseMode
 import com.cephaliclabs.graphtouch.geometry.GridClassification
@@ -158,17 +157,12 @@ fun LiveCameraScreen(
                     frameStatus = status
                     cameraError = null
                     val nowNanos = System.nanoTime()
-                    val handActive = status != null && (
-                        status.largeForeground ||
-                            (
-                                baselineActive &&
-                                    status.rectificationFailure != null &&
-                                    status.pageOrientation != PageOrientation.UNKNOWN
-                                )
-                        )
+                    val handActive = status?.largeForeground == true
+                    val visibilityActive = baselineActive &&
+                        !handActive &&
+                        status?.rectificationFailure != null
                     val unclearActive = baselineActive &&
-                        newState == LiveSessionState.UNCERTAIN &&
-                        !handActive
+                        newState == LiveSessionState.UNCERTAIN
                     var handledMeaningful = false
                     events.forEach { event ->
                         when (event) {
@@ -200,6 +194,7 @@ fun LiveCameraScreen(
                                 handledMeaningful = true
                                 lastEventText = "Uncertain: ${event.reason}"
                                 if (checkNowPending) {
+                                    interactionGrace.resetUnclear()
                                     recordSubmission(
                                         voiceSession.onUncertain(event.frameId, nowNanos),
                                     )
@@ -211,7 +206,7 @@ fun LiveCameraScreen(
                             is LiveSessionEvent.TrackingLost -> {
                                 handledMeaningful = true
                                 lastEventText = "Tracking lost: ${event.reason}"
-                                if (!handActive) {
+                                if (!handActive && !visibilityActive) {
                                     val cue = status?.framingCue
                                     val orientationCue = if (
                                         cue is FramingCue.RotateUpright ||
@@ -284,7 +279,7 @@ fun LiveCameraScreen(
                         checkNowPending = false
                     }
 
-                    if (handActive) {
+                    if (handActive || visibilityActive) {
                         voiceSession.onAlignmentClear()
                     } else if (!handledMeaningful) {
                         val cue = AlignmentCuePolicy.cueText(
@@ -299,18 +294,23 @@ fun LiveCameraScreen(
                         }
                     }
 
-                    when (
-                        interactionGrace.update(
-                            nowNanos = nowNanos,
-                            handActive = handActive,
-                            unclearActive = unclearActive,
-                        )
-                    ) {
+                    val graceDecision = interactionGrace.update(
+                        nowNanos = nowNanos,
+                        handActive = handActive,
+                        unclearActive = unclearActive,
+                        visibilityActive = visibilityActive,
+                    )
+                    when (graceDecision) {
                         LiveInteractionGrace.Decision.NONE -> Unit
                         LiveInteractionGrace.Decision.HAND_HIDING -> {
                             lastEventText =
                                 "Hand is on the page. Take your time to draw the dot, then move your hand clear."
                             recordSubmission(voiceSession.onHandHiding(nowNanos))
+                        }
+                        LiveInteractionGrace.Decision.VISIBILITY_BLOCKED -> {
+                            lastEventText =
+                                "The whole page is not visible. If your hand is clear, centre it."
+                            recordSubmission(voiceSession.onPageNotVisible(nowNanos))
                         }
                         LiveInteractionGrace.Decision.PAGE_NOT_CLEAR_AFTER_HAND -> {
                             lastEventText =
@@ -321,6 +321,18 @@ fun LiveCameraScreen(
                             lastEventText = "Page is not clear enough to read a dot yet."
                             recordSubmission(voiceSession.onUnclearAfterGrace(nowNanos))
                         }
+                    }
+                    if (
+                        events.isNotEmpty() ||
+                        graceDecision != LiveInteractionGrace.Decision.NONE ||
+                        visibilityActive
+                    ) {
+                        android.util.Log.d(
+                            "GraphTouchVoice",
+                            "state=$newState events=${events.map { it::class.simpleName }} " +
+                                "hand=$handActive visible=$visibilityActive unclear=$unclearActive " +
+                                "decision=$graceDecision",
+                        )
                     }
                     waitingForHand = handActive
                 },

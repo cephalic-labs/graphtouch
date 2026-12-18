@@ -177,6 +177,14 @@ class LiveFrameAnalyzer(
                 detail = detail,
             )
             val events = controller.onObservation(observation)
+            if (debugLogging && (frame.frameId % 10 == 1L || events.isNotEmpty())) {
+                Log.d(
+                    TAG,
+                    "frame=${frame.frameId} state=${controller.state} " +
+                        "events=${events.map { it::class.simpleName }} " +
+                        "rectFail=$detail orient=$pageOrientation framingCue=$framingCue",
+                )
+            }
             onUpdate(
                 controller.state,
                 events,
@@ -326,7 +334,8 @@ class LiveFrameAnalyzer(
                 "frame=${frame.frameId} state=${controller.state} events=${events.map { it::class.simpleName }} " +
                     "motion=${"%.4f".format(motionFraction)} fg=${"%.4f".format(inspection.foregroundFraction)} " +
                     "sharp=${"%.3f".format(inspection.sharpnessLaplacianGray)} blurry=$blurry " +
-                    "largeFg=$largeForeground align=$alignmentDescription ink=$inkSummary" +
+                    "largeFg=$largeForeground orient=$pageOrientation framingCue=$framingCue " +
+                    "align=$alignmentDescription ink=$inkSummary" +
                     if (inkDetail.isBlank()) "" else " inkDetail=$inkDetail",
             )
         }
