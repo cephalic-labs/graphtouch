@@ -1,7 +1,7 @@
 # GraphTouch Project Status
 
 **Current Phase**: Phase 06 — Make the Exercise Usable by Ear (**Implementation + host JVM tests/lint/APK build complete; device/live voice + physical retest pending**)
-**Repository base**: branch `phase-06-accessible-voice` from `phase-05-live-camera` (`63b384d`) with Phase 06 changes committed; no pushes made
+**Repository base**: branch `phase-06-accessible-voice` from `phase-05-live-camera` (`63b384d`) with Phase 06 changes and live voice-stability fixes committed; no pushes made
 **Last updated**: 2026-12-18
 
 ---
@@ -43,7 +43,7 @@
   - `FramingGuidance` + `AlignmentCuePolicy`: orientation from marker corners, rotated page asks upright before movement, unknown orientation says "Centre the page under the camera.", conservative missing-row/column directional cues only before baseline; after baseline covered markers say clear hand/centre page/no reset needed. Analyzer probes markers on rectification failure; rotated pages never start baseline or accept dots.
   - `LiveCameraScreen`: visible spoken guidance text, Repeat, Pause/Resume voice, target left/right/up/down, movement directions on/off, Check now, New sheet/Reset baseline confirmation, Retry voice, Back; large high-contrast TalkBack-friendly controls.
   - 28 new JVM tests (3 SpokenText, 8 ExerciseLogic, 5 SpeechController, 4 ExerciseVoiceSession, 4 AlignmentCuePolicy, 3 FramingGuidance, 1 rotated-page LiveSessionController regression); **85 JVM tests total, 0 failures**. Lint **0 errors, 10 warnings**.
-  - Device/live voice verification blocked: `adb devices` reported no attached device in this session. Physical phone checks pending (offline voice discovery/selection/retry, spoken controls/priority/throttle, TalkBack non-overlap, rotated/missing-marker framing, live guided/free dots).
+  - Device/live voice verification blocked during initial implementation because device was not attached; later phone log analysis after a user live test found repeated tracking-loss churn and speech interruption. Fixed in `0.6.1-phase06`: subpixel live alignment (`LivePageRegistration`) suppresses false post-dot `MISREGISTERED_FRAME`; controller debounces transient registration loss (2-frame confirmation, default 8-frame reset threshold) so it does not flap `TrackingLost`; alignment cues speak once per condition until cleared/changed and never interrupt active speech; Pause/Resume moved next to visible voice guidance; wrong-dot feedback now explicitly says to move relative to the mark, place a new dot on the target, and not erase. Device logcat from the user test is recorded below; final physical voice/TalkBack retest remains pending.
 - [ ] **Phase 07 — Optional hand and pen assistance (only after core works)**
 - [ ] **Phase 08 — Two-phone acceptance test**
 - [ ] **Phase 09 — Fix regressions and freeze APK**
@@ -139,9 +139,9 @@ The smoke probe generates `DICT_4X4_50` tag `0` into a white quiet-zone canvas a
 ### Built artifact (rebuilt after Phase 06)
 
 - **APK path**: `app/build/outputs/apk/debug/app-debug.apk`
-- **Size**: `206,887,429` bytes
-- **SHA-256**: `7c43c468df3ed757addc55d2c1403649565d819cfec678619c4ef4cb7b753b46`
-- **Version**: `versionCode = 5`, `versionName = "0.6.0-phase06"`
+- **Size**: `206,762,311` bytes
+- **SHA-256**: `08a85ef03447715b027c2fe1a8b873428780f85e752a2e3cb0c5c89bfde262f3`
+- **Version**: `versionCode = 6`, `versionName = "0.6.1-phase06"`
 - **Signing**: debug-signed (APK Signature Scheme v2 verified), not a release evaluation APK
 - **AndroidTest APK**: `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`
 - **Permissions verified after rebuild**: only `android.permission.CAMERA` plus AndroidX signature-level `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`; no `INTERNET` or `ACCESS_NETWORK_STATE`; no PDFs/test-key/assets packaged.
@@ -483,9 +483,15 @@ specification.
     - Outcome: **BUILD SUCCESSFUL**; debug APK rebuilt `versionCode=5`, `versionName=0.6.0-phase06`, size `206,887,429` bytes, SHA-256 `7c43c468df3ed757addc55d2c1403649565d819cfec678619c4ef4cb7b753b46`; lint `0 errors, 10 warnings`.
     - `aapt2 dump permissions`: only `CAMERA` + AndroidX internal signature permission; no `INTERNET`/`ACCESS_NETWORK_STATE`. `aapt2 dump badging`: version `0.6.0-phase06`, minSdk 26, target/compile 36. `unzip -l`: no PDF/test-key/assets. `apksigner verify`: APK Signature Scheme v2 verified. Worksheet/Test-Key PDF hashes unchanged.
 
-24. **Phase 06 device/live voice attempt (blocked)**
+24. **Phase 06 initial device/live voice attempt (blocked)**
     - Command: `ANDROID_SERIAL=db67b538 adb devices -l`
-    - Outcome: no devices attached (`adb: device 'db67b538' not found`). Physical phone was not available in this host session, so install/live voice/TalkBack/physical retest could not run. No device or user observation is claimed for Phase 06.
+    - Outcome: no devices attached (`adb: device 'db67b538' not found`). Initial Phase 06 implementation was therefore verified only on host.
+
+25. **Phone logcat from user live test and `0.6.1-phase06` fix verification**
+    - User installed `0.6.0-phase06`, tested live, and reported looping "centre the page" voice, repeated speech with no stop, coordinates read but unclear next action.
+    - Host logcat (`adb logcat -d -s GraphTouchCamera:V`) showed accepted dots at graph `(2.98, 1.99)` and `(-1.00, 3.98)`, followed by alternating `MISREGISTERED_FRAME` / `BROAD_CHANGE` frames and repeated `TrackingLost` events with small shifts such as `(0,1)` corr `(0.979,0.900)`. Root cause: live alignment was integer-only and InkDetector rejected residual subpixel registration; one-frame registration failures emitted repeated safety speech; alignment cues could repeat and interrupt exercise speech.
+    - Fixes: raw-profile subpixel correlation + bilinear translation in `LivePageRegistration`; `LiveSessionConfig.registrationLostConfirmFrames = 2`, default `maxTrackingLostFrames = 8`; controller silent hold on transient registration jitter; one-shot alignment dedupe (`onAlignmentCue`/`onAlignmentClear`); alignment suppressed while `SpeechOutput.isSpeaking` and 5 s post-meaningful gap; TTS `UtteranceProgressListener`; clearer guided wording (`Move ..., then place a new dot on ..., Do not erase your first mark.`); Repeat/Pause/Resume moved below voice guidance card.
+    - Outcome after fixes: **90 JVM tests, 0 failures**; `:app:lintDebug` 0 errors, 10 warnings; debug APK `versionCode=6`, `versionName=0.6.1-phase06`, size `206,762,311` bytes, SHA-256 `08a85ef03447715b027c2fe1a8b873428780f85e752a2e3cb0c5c89bfde262f3`; merged permissions only `CAMERA` + AndroidX internal signature permission; no PDFs/test-key/assets; APK installed successfully on phone `db67b538` (`versionCode=6`, `0.6.1-phase06`). Live voice/behavior retest by user pending.
 
 ### 5.2 Device Tests
 
@@ -514,7 +520,7 @@ specification.
 - Real physical blank-worksheet + one-dot photo pair passed `LocalRealInkPairTest` (`tests="1" failures="0" errors="0" skipped="0"`): `OneDot` at `(84.9784, 68.4483)` mm, graph `(-1.0011, 4.0026)`, classification `OnIntersection(-1,4)`, radial error `0.0560 mm`. Photos were supplied outside Git, loaded from app-local `ink-pairs/`, and local copies removed afterward.
 - App shell cold launch and home screen were previously verified on this phone; TalkBack on device and physical 100 mm print-bar calibration remain pending.
 - **Phase 05 live camera**: rear preview `1440×1080`, analysis `1280×960`, Y-plane stride/rotation path verified with `PageReady`/`DotAccepted` logs; user also tested live drawing and reported occlusion-reset/multi-dot behavior; occlusion/NEEDS_RESET and subpixel jitter fixes built and installed; user chose Option A (strict 4-marker validation, voice framing in Phase 06, 1–2 covered markers never reset). Final live retest pending.
-- **Phase 06 voice/framing**: **not device-tested** — phone was not attached. All Phase 06 verification so far is host JVM/build/lint/packaging only. Pending on phone: offline English voice discovery/selection and unavailable/Retry UI, spoken exercise/priority/throttle/Repeat/Pause/Resume behavior, TalkBack routing without overlap, rotated/missing-marker framing cues, and live guided/free dot feedback.
+- **Phase 06 voice/framing**: initial implementation was not device-tested; user later tested `0.6.0-phase06` live and reported repeated "centre the page" speech and unclear next action. Phone logcat confirmed accepted dots with accurate coordinates plus repeated `MISREGISTERED_FRAME`/`TrackingLost` churn. `0.6.1-phase06` fix built and installed on `db67b538`; final live voice/TalkBack retest pending. TalkBack routing, offline-voice retry, rotated/missing-marker cues, and live guided/free feedback still need physical confirmation.
 
 ### 5.3 User Observations
 

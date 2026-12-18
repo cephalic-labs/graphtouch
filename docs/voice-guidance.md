@@ -30,9 +30,11 @@ results enter exercise logic.
 - **Check a point**: no target; reports the continuous or intersection reading without ever
   saying "Correct".
 - **Incorrect intersection**: reports the actual intersection and, when directions are on,
-  a correction relative to that last actual mark, e.g.
-  `Your dot is at minus one, four. Move one square left.` The exercise remains active; the
-  student places another new dot without erasing the first.
+  a correction relative to that last actual mark, then explicitly states the next action,
+  e.g. `Your dot is at minus one, four. Move one square left, then place a new dot on
+  minus two, four. Do not erase your first mark.` The exercise remains active; the student
+  places another new dot without erasing the first. With directions off, it still states
+  where to place the replacement dot and not to erase.
 - **Correct intersection**: `<coordinate>. Correct.` and `targetReached = true`; the mode and
   target stay visible.
 - **Between intersections / outside grid**: explicitly says it is not on a target (guided) or
@@ -53,9 +55,13 @@ results enter exercise logic.
   - Transitions with a `transitionKey` are spoken once; duplicates are suppressed.
   - Every dispatch stops any utterance in progress before speaking, preventing overlapping
     app cues.
-  - Alignment cues are throttled globally by `alignmentRepeatIntervalNanos` (default 4 s)
-    and held back for `alignmentGapAfterMeaningfulNanos` (default 1.5 s) after a meaningful
-    cue, so framing chatter cannot interrupt exercise feedback.
+  - Alignment cues are throttled globally by `alignmentRepeatIntervalNanos` (default 4 s),
+    held back for `alignmentGapAfterMeaningfulNanos` (default 5 s) after a meaningful cue,
+    and suppressed while `SpeechOutput.isSpeaking` is true, so framing chatter cannot
+    interrupt exercise feedback.
+  - `ExerciseVoiceSession.onAlignmentCue` speaks the same framing cue only once until
+    `onAlignmentClear`/a new condition; tracking-loss guidance is owned by the one-shot
+    `TrackingLost` safety event, not repeated alignment.
   - **Repeat** replays the last meaningful (safety/ready/exercise) cue, not alignment chatter,
     and is available even while paused.
   - **Pause/resume** stops current speech and suppresses automatic cues while paused;
@@ -127,12 +133,19 @@ Pure coordinator between live session events, `ExerciseLogic`, and `SpeechContro
 ### `speech/AlignmentCuePolicy.kt`
 
 - Before baseline: framing cues and clarity cues (`blurry`, `motionDetected`,
-  `largeForeground`) may be spoken with alignment throttling.
+  `largeForeground`) may be spoken once per condition with alignment throttling.
 - After baseline: a missing-marker cue is not treated as a request to move the whole page;
-  the student hears `Part of the page is covered or out of view. Clear your hand or centre
-  the page so the whole sheet is visible. No reset is needed.`
-  Upright-orientation and clarity cues still speak. This prevents a hand covering a corner
-  marker from telling the student to move the sheet.
+  the one-shot `TrackingLost` safety event says `Part of the page is covered or out of view.
+  Clear your hand or centre the page so the whole sheet is visible. No reset is needed.`
+  and alignment does not repeat it. Upright-orientation and clarity cues still speak once
+  per condition. This prevents a hand covering a corner marker from telling the student to
+  move the sheet or looping the same sentence.
+- Live registration (`LivePageRegistration`) now uses raw row/column profiles with
+  subpixel correlation and bilinear translation, preventing residual post-dot jitter from
+  producing false `MISREGISTERED_FRAME`/`TrackingLost` chatter. `LiveSessionController`
+  requires consecutive registration failures to confirm tracking loss and uses a longer
+  default reset threshold, so transient noisy frames stay silent and scoring is withheld
+  safely in the meantime.
 
 ### Physical stand/jig placement
 
@@ -156,17 +169,19 @@ view coordinates; the stand should have a stable orientation reference for the s
 
 ## 5. Verification Status
 
-- **Host JVM tests**: 85 total, 0 failures, including Phase 06 suites:
-  `SpokenTextTest` (3), `ExerciseLogicTest` (8), `SpeechControllerTest` (5),
-  `ExerciseVoiceSessionTest` (4), `AlignmentCuePolicyTest` (4), `FramingGuidanceTest` (3),
-  plus rotated-page regression in `LiveSessionControllerTest` (11).
-- **Host build/lint**: debug APK built (`versionCode=5`, `versionName=0.6.0-phase06`);
+- **Host JVM tests**: 90 total, 0 failures, including Phase 06 suites/fixes:
+  `SpokenTextTest` (3), `ExerciseLogicTest` (8), `SpeechControllerTest` (6),
+  `ExerciseVoiceSessionTest` (6), `AlignmentCuePolicyTest` (4), `FramingGuidanceTest` (3),
+  `LivePageRegistrationTest` (3 incl. subpixel + `InkDetector` no-false-misregistration),
+  plus rotated/transient-registration regressions in `LiveSessionControllerTest` (12).
+- **Host build/lint**: debug APK built (`versionCode=6`, `versionName=0.6.1-phase06`);
   lint `0 errors, 10 warnings` (pinned dependency updates + pre-existing `mipmap-anydpi-v26`
   notice); merged APK permissions contain only `CAMERA` plus AndroidX signature permission;
   no `INTERNET`/`ACCESS_NETWORK_STATE`; no PDFs/test-key/assets packaged.
-- **Device/live voice verification**: not executed in this host session because the physical
-  phone (`db67b538`) was not attached when checked (`adb devices` reported no device).
-  Still required on a phone: offline English voice discovery/selection (and retry when no
-  offline voice), spoken phrasing/priority/throttle/repeat/pause/resume controls, TalkBack
-  routing without overlapping speech, rotated-page request, missing/covered marker cues, and
-  end-to-end guided/free dot feedback.
+- **Device/live voice verification**: initial user live test of `0.6.0-phase06` exposed
+  repeated "centre the page" speech; phone logcat showed accurate accepted dots
+  `(2.98, 1.99)` and `(-1.00, 3.98)` plus repeated `MISREGISTERED_FRAME`/`TrackingLost`
+  churn. `0.6.1-phase06` fix built and installed on `db67b538`. Final retest pending:
+  offline English voice discovery/retry, no looping framing chatter, clear wrong-dot next
+  actions, Pause/Resume/Repeat, TalkBack routing without overlap, rotated/missing-marker
+  cues, and end-to-end guided/free dots.
