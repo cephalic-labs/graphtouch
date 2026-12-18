@@ -22,6 +22,8 @@ class ExerciseVoiceSession(
         ExerciseLogic.initial(mode, initialTarget, directionsEnabled)
         private set
 
+    private var lastAlignmentCueText: String? = null
+
     val lastDisplayedText: String?
         get() = speech.lastDisplayedText
 
@@ -35,6 +37,7 @@ class ExerciseVoiceSession(
         get() = speech.output.status
 
     fun onPageReady(frameId: Long, nowNanos: Long): SpeechSubmission {
+        lastAlignmentCueText = null
         val response = ExerciseLogic.onPageReady(exerciseState)
         exerciseState = response.state
         return speech.submit(
@@ -48,6 +51,7 @@ class ExerciseVoiceSession(
     }
 
     fun onDotAccepted(frameId: Long, dot: ObservedDot, nowNanos: Long): SpeechSubmission {
+        lastAlignmentCueText = null
         val response = ExerciseLogic.onDotAccepted(exerciseState, dot)
         exerciseState = response.state
         return speech.submit(
@@ -99,6 +103,7 @@ class ExerciseVoiceSession(
         )
 
     fun onBaselineReset(generation: Long, nowNanos: Long): SpeechSubmission {
+        lastAlignmentCueText = null
         exerciseState = ExerciseLogic.restart(exerciseState)
         return speech.submit(
             SpeechRequest(
@@ -111,6 +116,7 @@ class ExerciseVoiceSession(
     }
 
     fun onCameraRestarted(generation: Long, nowNanos: Long): SpeechSubmission {
+        lastAlignmentCueText = null
         exerciseState = ExerciseLogic.restart(exerciseState)
         return speech.submit(
             SpeechRequest(
@@ -122,35 +128,53 @@ class ExerciseVoiceSession(
         )
     }
 
-    fun onCheckNowNoInk(frameId: Long, nowNanos: Long): SpeechSubmission =
-        speech.submit(
+    fun onCheckNowNoInk(frameId: Long, nowNanos: Long): SpeechSubmission {
+        lastAlignmentCueText = null
+        return speech.submit(
             SpeechRequest(
-                text = "No new ink found. Hold still or place a dot.",
+                text = "No new ink found. Hold still, then place one new dot and remove your hand.",
                 priority = SpeechPriority.EXERCISE,
                 transitionKey = "check-now-no-ink-$frameId",
                 nowNanos = nowNanos,
             ),
         )
+    }
 
-    fun onCheckNowNotSafe(frameId: Long, nowNanos: Long): SpeechSubmission =
-        speech.submit(
+    fun onCheckNowNotSafe(frameId: Long, nowNanos: Long): SpeechSubmission {
+        lastAlignmentCueText = null
+        return speech.submit(
             SpeechRequest(
                 text = "Check now: the page is not clear, stable, or registered yet. Keep the " +
-                    "sheet steady and fully visible, or press Reset baseline if the page moved.",
+                    "sheet steady and fully visible, clear your hand or pen, or press New " +
+                    "sheet only if the paper itself moved.",
                 priority = SpeechPriority.SAFETY,
                 transitionKey = "check-now-not-safe-$frameId",
                 nowNanos = nowNanos,
             ),
         )
+    }
 
-    fun onAlignmentCue(text: String, nowNanos: Long): SpeechSubmission =
-        speech.submit(
+    fun onAlignmentCue(text: String, nowNanos: Long): SpeechSubmission {
+        if (text == lastAlignmentCueText) {
+            return SpeechSubmission(text = null, spoken = false, suppressed = true)
+        }
+        val submission = speech.submit(
             SpeechRequest(
                 text = text,
                 priority = SpeechPriority.ALIGNMENT,
                 nowNanos = nowNanos,
             ),
         )
+        if (submission.spoken) {
+            lastAlignmentCueText = text
+        }
+        return submission
+    }
+
+    /** Re-arms the current framing cue once the view is clear or framing changes. */
+    fun onAlignmentClear() {
+        lastAlignmentCueText = null
+    }
 
     fun onFramingCue(cue: FramingCue, nowNanos: Long): SpeechSubmission =
         onAlignmentCue(cue.text, nowNanos)

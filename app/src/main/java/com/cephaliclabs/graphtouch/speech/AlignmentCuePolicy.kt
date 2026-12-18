@@ -17,13 +17,13 @@ object AlignmentCuePolicy {
         baselineActive: Boolean,
     ): String? {
         if (status == null) return null
+        // Once a baseline exists, the one-shot TrackingLost safety event owns the voice cue
+        // for a lost/covered page. Repeating it as alignment chatter would loop.
+        if (baselineActive && state == LiveSessionState.TRACKING_LOST) return null
         val framingCue = status.framingCue
         if (framingCue != null) {
             if (!baselineActive || framingCue is FramingCue.RotateUpright) {
                 return framingCue.text
-            }
-            if (baselineActive && state == LiveSessionState.TRACKING_LOST) {
-                return TRACKING_LOST_GUIDANCE
             }
         }
         return when {
@@ -32,12 +32,7 @@ object AlignmentCuePolicy {
                     "whole sheet visible."
             status.motionDetected -> "Page is moving. Hold steady."
             status.blurry -> "Image is blurry or low light. Hold steady and keep the page flat."
-            state == LiveSessionState.TRACKING_LOST && baselineActive -> TRACKING_LOST_GUIDANCE
             else -> null
         }
     }
-
-    private const val TRACKING_LOST_GUIDANCE =
-        "Part of the page is covered or out of view. Clear your hand or centre the page so " +
-            "the whole sheet is visible. No reset is needed."
 }

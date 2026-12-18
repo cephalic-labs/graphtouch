@@ -183,13 +183,19 @@ object ExerciseLogic {
             } else {
                 val base = "Your dot is at " +
                     "${SpokenText.coordinate(actual.gx, actual.gy)}."
+                val targetText = SpokenText.coordinate(state.target.gx, state.target.gy)
                 if (state.directionsEnabled) {
                     val dx = state.target.gx - actual.gx
                     val dy = state.target.gy - actual.gy
-                    val instruction = SpokenText.movementInstruction(dx, dy)
-                    if (instruction != null) "$base $instruction" else base
+                    val movement = SpokenText.movementFragment(dx, dy)
+                    if (movement.isNotBlank()) {
+                        "$base Move $movement, then place a new dot on $targetText. " +
+                            "Do not erase your first mark."
+                    } else {
+                        "$base Place a new dot on $targetText. Do not erase your first mark."
+                    }
                 } else {
-                    base
+                    "$base Place a new dot on $targetText. Do not erase your first mark."
                 }
             }
             ExerciseResponse(updated, text)
@@ -203,7 +209,8 @@ object ExerciseLogic {
             }
             ExerciseResponse(
                 state.copy(targetReached = false, lastAcceptedMark = null),
-                "Your dot is between grid intersections. It is not on a target.$targetCue",
+                "Your dot is between grid intersections. It is not on a target.$targetCue " +
+                    "Do not erase the first mark.",
             )
         }
 
@@ -215,7 +222,7 @@ object ExerciseLogic {
             }
             ExerciseResponse(
                 state.copy(targetReached = false, lastAcceptedMark = null),
-                "Your dot is outside the grid.$targetCue",
+                "Your dot is outside the grid.$targetCue Do not erase the first mark.",
             )
         }
     }

@@ -40,7 +40,8 @@ class ExerciseVoiceSessionTest {
 
         session.onDotAccepted(frameId = 2, dot = dotAt(-1.0, 4.0), nowNanos = 1_000_000_000L)
         assertEquals(
-            "Your dot is at minus one, four. Move one square left.",
+            "Your dot is at minus one, four. Move one square left, then place a new dot on " +
+                "minus two, four. Do not erase your first mark.",
             output.utterances.last(),
         )
         assertEquals(-1, session.exerciseState.lastAcceptedMark?.gx)
@@ -89,11 +90,19 @@ class ExerciseVoiceSessionTest {
         session.setDirectionsEnabled(false, nowNanos = 2_000_000_000L)
         assertEquals("Movement directions off.", output.utterances.last())
         session.onDotAccepted(frameId = 2, dot = dotAt(-2.0, 4.0), nowNanos = 3_000_000_000L)
-        assertEquals("Your dot is at minus two, four.", output.utterances.last())
+        assertEquals(
+            "Your dot is at minus two, four. Place a new dot on minus one, four. " +
+                "Do not erase your first mark.",
+            output.utterances.last(),
+        )
         assertFalse(output.utterances.last().contains("Move"))
 
         session.repeatLast()
-        assertEquals("Your dot is at minus two, four.", output.utterances.last())
+        assertEquals(
+            "Your dot is at minus two, four. Place a new dot on minus one, four. " +
+                "Do not erase your first mark.",
+            output.utterances.last(),
+        )
         session.pause()
         val count = output.utterances.size
         session.onUncertain(frameId = 3, nowNanos = 4_000_000_000L)
@@ -120,5 +129,57 @@ class ExerciseVoiceSessionTest {
 
         session.onPageReady(frameId = 3, nowNanos = 3_000_000_000L)
         assertTrue(output.utterances.last().contains("From the origin"))
+    }
+
+    @Test
+    fun trackingLostExplainsWhatToDoWithoutAskingForReset() {
+        val output = FakeSpeechOutput()
+        val session = ExerciseVoiceSession(
+            mode = ExerciseMode.START_PRACTICE,
+            speech = SpeechController(output),
+        )
+        session.onTrackingLost(frameId = 7, cue = null, nowNanos = 0L)
+        val text = output.utterances.single()
+        assertTrue(text.contains("Clear your hand or centre the page"))
+        assertTrue(text.contains("No reset is needed"))
+    }
+
+    @Test
+    fun repeatedAlignmentCueIsSpokenOnceUntilClearOrChanged() {
+        val output = FakeSpeechOutput()
+        val speech = SpeechController(
+            output,
+            SpeechConfig(
+                alignmentRepeatIntervalNanos = 1L,
+                alignmentGapAfterMeaningfulNanos = 0L,
+            ),
+        )
+        val session = ExerciseVoiceSession(
+            mode = ExerciseMode.START_PRACTICE,
+            speech = speech,
+        )
+        val first = session.onAlignmentCue("Centre the page under the camera.", 0L)
+        assertTrue(first.spoken)
+        val repeated = session.onAlignmentCue(
+            "Centre the page under the camera.",
+            10_000_000_000L,
+        )
+        assertTrue(repeated.suppressed)
+        assertEquals(1, output.utterances.size)
+
+        val changed = session.onAlignmentCue(
+            "Rotate the page upright before moving it.",
+            20_000_000_000L,
+        )
+        assertTrue(changed.spoken)
+        assertEquals(2, output.utterances.size)
+
+        session.onAlignmentClear()
+        val again = session.onAlignmentCue(
+            "Rotate the page upright before moving it.",
+            30_000_000_000L,
+        )
+        assertTrue(again.spoken)
+        assertEquals(3, output.utterances.size)
     }
 }

@@ -257,6 +257,8 @@ fun LiveCameraScreen(
                         )
                         if (cue != null) {
                             recordSubmission(voiceSession.onAlignmentCue(cue, nowNanos))
+                        } else {
+                            voiceSession.onAlignmentClear()
                         }
                     }
                 },
@@ -371,6 +373,58 @@ fun LiveCameraScreen(
                 }
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Button(
+                    onClick = {
+                        val submission = voiceSession.repeatLast()
+                        recordSubmission(submission)
+                        if (submission.suppressed) {
+                            lastEventText = "Nothing to repeat yet."
+                        }
+                    },
+                    enabled = canRepeat,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 56.dp),
+                ) {
+                    Text(
+                        text = "Repeat",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        if (isPaused) {
+                            voiceSession.resume()
+                            val submission = voiceSession.repeatLast()
+                            recordSubmission(submission)
+                            isPaused = voiceSession.isPaused
+                            lastEventText = "Voice resumed."
+                        } else {
+                            voiceSession.pause()
+                            syncVoiceUi()
+                            lastEventText = "Voice paused."
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 56.dp),
+                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onBackground,
+                    ),
+                ) {
+                    Text(
+                        text = if (isPaused) "Resume voice" else "Pause voice",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                }
+            }
+
             if (!openCvReady) {
                 Text(
                     text = if (openCvState is OpenCvState.Failed) {
@@ -455,58 +509,6 @@ fun LiveCameraScreen(
                             )
                         }
                     }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Button(
-                    onClick = {
-                        val submission = voiceSession.repeatLast()
-                        recordSubmission(submission)
-                        if (submission.suppressed) {
-                            lastEventText = "Nothing to repeat yet."
-                        }
-                    },
-                    enabled = canRepeat,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 56.dp),
-                ) {
-                    Text(
-                        text = "Repeat",
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        if (isPaused) {
-                            voiceSession.resume()
-                            val submission = voiceSession.repeatLast()
-                            recordSubmission(submission)
-                            isPaused = voiceSession.isPaused
-                            lastEventText = "Voice resumed."
-                        } else {
-                            voiceSession.pause()
-                            syncVoiceUi()
-                            lastEventText = "Voice paused."
-                        }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 56.dp),
-                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.onBackground,
-                    ),
-                ) {
-                    Text(
-                        text = if (isPaused) "Resume voice" else "Pause voice",
-                        style = MaterialTheme.typography.titleLarge,
-                    )
                 }
             }
 

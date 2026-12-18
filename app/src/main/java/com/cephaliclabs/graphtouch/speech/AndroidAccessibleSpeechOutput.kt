@@ -24,6 +24,9 @@ class AndroidAccessibleSpeechOutput(
     override val status: SpeechEngineStatus
         get() = ttsOutput.status
 
+    override val isSpeaking: Boolean
+        get() = ttsOutput.isSpeaking
+
     override fun speak(text: String, utteranceId: String): Boolean {
         if (closed) return false
         val accessibilityManager =

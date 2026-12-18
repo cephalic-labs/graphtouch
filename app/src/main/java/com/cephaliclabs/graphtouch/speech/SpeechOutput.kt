@@ -39,6 +39,10 @@ sealed interface SpeechEngineStatus {
 interface SpeechOutput {
     val status: SpeechEngineStatus
 
+    /** True while the output is still speaking a cue, where the engine reports progress. */
+    val isSpeaking: Boolean
+        get() = false
+
     fun speak(text: String, utteranceId: String): Boolean
 
     fun stop()
@@ -56,7 +60,7 @@ data class SpeechSubmission(
 
 data class SpeechConfig(
     val alignmentRepeatIntervalNanos: Long = 4_000_000_000L,
-    val alignmentGapAfterMeaningfulNanos: Long = 1_500_000_000L,
+    val alignmentGapAfterMeaningfulNanos: Long = 5_000_000_000L,
 )
 
 data class SpeechRequest(
@@ -102,7 +106,7 @@ class SpeechController(
                 val afterMeaningful = lastMeaningfulAtNanos != null &&
                     request.nowNanos - lastMeaningfulAtNanos!! <
                     config.alignmentGapAfterMeaningfulNanos
-                if (tooSoonAfterAlignment || afterMeaningful) {
+                if (tooSoonAfterAlignment || afterMeaningful || output.isSpeaking) {
                     return SpeechSubmission(text = null, spoken = false, suppressed = true)
                 }
                 lastAlignmentAtNanos = request.nowNanos

@@ -59,17 +59,25 @@ class AlignmentCuePolicyTest {
     }
 
     @Test
-    fun afterBaselineCoveredMarkerDoesNotAskToMoveThePage() {
-        val cue = AlignmentCuePolicy.cueText(
-            status = LiveFrameStatus(
-                framingCue = FramingCue.MovePage(PageMoveDirection.RIGHT),
+    fun afterBaselineCoveredMarkerIsLeftToTheOneShotTrackingLostEvent() {
+        assertNull(
+            AlignmentCuePolicy.cueText(
+                status = LiveFrameStatus(
+                    framingCue = FramingCue.MovePage(PageMoveDirection.RIGHT),
+                ),
+                state = LiveSessionState.TRACKING_LOST,
+                baselineActive = true,
             ),
-            state = LiveSessionState.TRACKING_LOST,
-            baselineActive = true,
         )
-        assertTrue(cue!!.contains("Clear your hand or centre the page"))
-        assertTrue(cue.contains("No reset is needed"))
-        assertTrue(!cue.contains("Move the page"))
+        assertNull(
+            AlignmentCuePolicy.cueText(
+                status = LiveFrameStatus(
+                    framingCue = FramingCue.RotateUpright(PageOrientation.ROTATED_90_CW),
+                ),
+                state = LiveSessionState.TRACKING_LOST,
+                baselineActive = true,
+            ),
+        )
     }
 
     @Test

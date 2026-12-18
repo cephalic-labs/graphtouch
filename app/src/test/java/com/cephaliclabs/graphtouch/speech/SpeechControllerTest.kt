@@ -12,6 +12,7 @@ class SpeechControllerTest {
     ) : SpeechOutput {
         var currentStatus: SpeechEngineStatus = initialStatus
         var speakSucceeds: Boolean = true
+        var speakingFlag: Boolean = false
         val utterances = mutableListOf<String>()
         var stopCount = 0
         var shutdownCalled = false
@@ -19,6 +20,9 @@ class SpeechControllerTest {
 
         override val status: SpeechEngineStatus
             get() = currentStatus
+
+        override val isSpeaking: Boolean
+            get() = speakingFlag
 
         override fun speak(text: String, utteranceId: String): Boolean {
             if (!speakSucceeds || currentStatus !is SpeechEngineStatus.Ready) return false
@@ -146,6 +150,39 @@ class SpeechControllerTest {
             ),
         )
         assertTrue(afterGap.spoken)
+    }
+
+    @Test
+    fun alignmentDoesNotInterruptActiveSpeech() {
+        val output = FakeSpeechOutput()
+        output.speakingFlag = true
+        val controller = SpeechController(
+            output,
+            SpeechConfig(
+                alignmentRepeatIntervalNanos = 1L,
+                alignmentGapAfterMeaningfulNanos = 0L,
+            ),
+        )
+        val suppressed = controller.submit(
+            SpeechRequest(
+                "Centre the page under the camera.",
+                SpeechPriority.ALIGNMENT,
+                nowNanos = 0L,
+            ),
+        )
+        assertTrue(suppressed.suppressed)
+        assertTrue(output.utterances.isEmpty())
+
+        output.speakingFlag = false
+        val spoken = controller.submit(
+            SpeechRequest(
+                "Centre the page under the camera.",
+                SpeechPriority.ALIGNMENT,
+                nowNanos = 1_000_000L,
+            ),
+        )
+        assertTrue(spoken.spoken)
+        assertEquals("Centre the page under the camera.", output.utterances.single())
     }
 
     @Test

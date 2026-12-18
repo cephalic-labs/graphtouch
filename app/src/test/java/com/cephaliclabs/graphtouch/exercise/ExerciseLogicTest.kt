@@ -44,7 +44,8 @@ class ExerciseLogicTest {
         val wrong = ExerciseLogic.onDotAccepted(state, dotAt(-1.0, 4.0))
         state = wrong.state
         assertEquals(
-            "Your dot is at minus one, four. Move one square left.",
+            "Your dot is at minus one, four. Move one square left, then place a new dot on " +
+                "minus two, four. Do not erase your first mark.",
             wrong.spokenText,
         )
         assertEquals(GridIntersection(-1, 4), state.lastAcceptedMark)
@@ -67,7 +68,8 @@ class ExerciseLogicTest {
         val wrong = ExerciseLogic.onDotAccepted(state, dotAt(-1.0, 5.0))
         state = wrong.state
         assertEquals(
-            "Your dot is at minus one, five. Move one square left and one square down.",
+            "Your dot is at minus one, five. Move one square left and one square down, then " +
+                "place a new dot on minus two, four. Do not erase your first mark.",
             wrong.spokenText,
         )
         assertEquals(GridIntersection(-1, 5), state.lastAcceptedMark)
@@ -134,7 +136,11 @@ class ExerciseLogicTest {
 
         val wrong = ExerciseLogic.onDotAccepted(state, dotAt(-1.0, 4.0))
         state = wrong.state
-        assertEquals("Your dot is at minus one, four.", wrong.spokenText)
+        assertEquals(
+            "Your dot is at minus one, four. Place a new dot on minus two, four. " +
+                "Do not erase your first mark.",
+            wrong.spokenText,
+        )
         assertFalse(wrong.spokenText.contains("Move"))
         assertFalse(wrong.spokenText.contains("Correct"))
 
@@ -143,7 +149,8 @@ class ExerciseLogicTest {
         assertEquals("Movement directions on.", enabled.spokenText)
         val wrongAgain = ExerciseLogic.onDotAccepted(state, dotAt(-1.0, 5.0))
         assertEquals(
-            "Your dot is at minus one, five. Move one square left and one square down.",
+            "Your dot is at minus one, five. Move one square left and one square down, then " +
+                "place a new dot on minus two, four. Do not erase your first mark.",
             wrongAgain.spokenText,
         )
         val disabled = ExerciseLogic.setDirectionsEnabled(wrongAgain.state, false)
