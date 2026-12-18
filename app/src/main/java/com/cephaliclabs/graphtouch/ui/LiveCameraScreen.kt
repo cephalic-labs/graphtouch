@@ -4,7 +4,9 @@ import android.graphics.Color as AndroidColor
 import android.view.View
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,8 +34,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -547,6 +551,7 @@ fun LiveCameraScreen(
             }
             Text(
                 text = "Camera zoom: ${"%.1f".format(zoomRatio)}x. " +
+                    "Pinch the preview with two fingers or use Zoom out / Zoom in. " +
                     "Keep all four page corners inside the view.",
                 style = MaterialTheme.typography.bodyLarge,
             )
@@ -583,22 +588,42 @@ fun LiveCameraScreen(
                 )
             } else {
                 if (cameraError == null) {
-                    AndroidView(
-                        factory = { context ->
-                            PreviewView(context).apply {
-                                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                                scaleType = PreviewView.ScaleType.FIT_CENTER
-                                setBackgroundColor(AndroidColor.BLACK)
-                                keepScreenOn = true
-                            }
-                        },
-                        update = { view ->
-                            previewView = view
-                        },
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(300.dp),
-                    )
+                    ) {
+                        AndroidView(
+                            factory = { context ->
+                                PreviewView(context).apply {
+                                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                                    scaleType = PreviewView.ScaleType.FIT_CENTER
+                                    setBackgroundColor(AndroidColor.BLACK)
+                                    keepScreenOn = true
+                                }
+                            },
+                            update = { view ->
+                                previewView = view
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .semantics {
+                                    contentDescription =
+                                        "Camera preview. Pinch with two fingers to zoom camera."
+                                }
+                                .pointerInput(sessionRef) {
+                                    detectTransformGestures { _, _, zoomChange, _ ->
+                                        if (zoomChange != 1f) {
+                                            sessionRef[0]?.zoomBy(zoomChange)
+                                            voiceSession.onAlignmentClear()
+                                        }
+                                    }
+                                },
+                        )
+                    }
                 }
 
                 val statusText = buildString {

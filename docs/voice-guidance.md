@@ -185,9 +185,11 @@ view coordinates; the stand should have a stable orientation reference for the s
   TalkBack navigation.
 - **Voice guidance** card shows the last spoken message visibly even when speech is
   unavailable, plus current target/result and paused state.
-- Controls: **Repeat**, **Pause voice / Resume voice**, **Zoom out / Zoom in / Reset zoom**
-  with visible `Camera zoom: N.Nx` status (1.3× steps via CameraX camera zoom; works for both
-  preview and analysis, and framing checks still require all four page corners in view),
+- Controls: **Repeat**, **Pause voice / Resume voice**, **pinch-to-zoom directly on the
+  camera preview** (continuous two-finger pinch; works anywhere on the preview area and
+  updates both preview and analysis), plus large accessible **Zoom out / Zoom in / Reset
+  zoom** buttons as a TalkBack/one-handed fallback, with visible `Camera zoom: N.Nx` status
+  and framing checks still requiring all four page corners in view,
   **Target left/right/up/down**, **Movement directions: on/off**, **Check now**,
   **New sheet / Reset baseline** with confirmation dialog, **Retry voice** when offline
   voice is missing/unavailable, and **Back**.
@@ -205,7 +207,7 @@ view coordinates; the stand should have a stable orientation reference for the s
   `LiveInteractionGraceTest` (6), `LivePageRegistrationTest` (3 incl. subpixel +
   `InkDetector` no-false-misregistration), plus rotated/transient-registration regressions
   in `LiveSessionControllerTest` (12).
-- **Host build/lint**: debug APK built (`versionCode=9`, `versionName=0.6.4-phase06`);
+- **Host build/lint**: debug APK built (`versionCode=10`, `versionName=0.6.5-phase06`);
   lint `0 errors, 10 warnings` (pinned dependency updates + pre-existing `mipmap-anydpi-v26`
   notice); merged APK permissions contain only `CAMERA` plus AndroidX signature permission;
   no `INTERNET`/`ACCESS_NETWORK_STATE`; no PDFs/test-key/assets packaged.

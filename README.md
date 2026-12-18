@@ -74,9 +74,11 @@ and specifications live in [AGENTS.md](AGENTS.md), [docs/geometry.md](docs/geome
   `AndroidTextToSpeechOutput` selecting only installed offline English voices with explicit
   unavailability/retry and no network fallback, TalkBack announcement routing to avoid
   overlapping speech, `FramingGuidance` rotation-aware spoken framing cues, visible spoken
-  text, and large high-contrast TalkBack-friendly live controls (Check now, New sheet with
-  confirmation, Retry voice). Hand covering one/two markers after baseline is treated as
-  occlusion (clear hand/centre page, no reset needed), not a request to move the sheet.
+  text, pinch-to-zoom directly on the camera preview plus accessible Zoom out/Zoom in/Reset
+  controls, and large high-contrast TalkBack-friendly live controls (Check now, New sheet
+  with confirmation, Retry voice). Hand covering one/two markers after baseline is handled
+  with a drawing grace period (hand hint after 10 s, neutral missing-corners cue, no reset),
+  not a request to move the sheet.
 - No `INTERNET` permission, no backend, no accounts, no analytics, no test-key packaging,
   and no real camera-capture packaging.
 

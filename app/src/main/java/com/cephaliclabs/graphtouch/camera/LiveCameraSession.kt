@@ -22,6 +22,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 /**
  * Lifecycle-bound rear CameraX Preview + ImageAnalysis session.
@@ -60,6 +61,9 @@ class LiveCameraSession(
     private var zoomObserver: Observer<ZoomState>? = null
     private var previewUseCase: Preview? = null
     private var analysisUseCase: ImageAnalysis? = null
+    private var currentZoomRatio = 1f
+    private var minZoomRatio = 1f
+    private var maxZoomRatio = 8f
 
     fun start() {
         if (closed.get()) return
@@ -117,6 +121,9 @@ class LiveCameraSession(
                 analysisUseCase = analysis
                 val observer = Observer<ZoomState> { state ->
                     if (!closed.get()) {
+                        currentZoomRatio = state.zoomRatio
+                        minZoomRatio = state.minZoomRatio
+                        maxZoomRatio = state.maxZoomRatio
                         onZoomChanged(state.zoomRatio, state.minZoomRatio, state.maxZoomRatio)
                     }
                 }
@@ -160,13 +167,16 @@ class LiveCameraSession(
     }
 
     fun zoomIn() {
-        val current = camera?.cameraInfo?.zoomState?.value ?: return
-        setZoomRatio(current.zoomRatio * ZOOM_STEP)
+        zoomBy(ZOOM_STEP)
     }
 
     fun zoomOut() {
-        val current = camera?.cameraInfo?.zoomState?.value ?: return
-        setZoomRatio(current.zoomRatio / ZOOM_STEP)
+        zoomBy(1f / ZOOM_STEP)
+    }
+
+    fun zoomBy(scaleFactor: Float) {
+        if (!scaleFactor.isFinite() || scaleFactor <= 0f) return
+        setZoomRatio(currentZoomRatio * scaleFactor)
     }
 
     fun resetZoom() {
@@ -177,10 +187,14 @@ class LiveCameraSession(
         if (closed.get()) return
         val activeCamera = camera ?: return
         val state = activeCamera.cameraInfo.zoomState.value ?: return
-        val target = requestedRatio.coerceIn(state.minZoomRatio, state.maxZoomRatio)
+        minZoomRatio = state.minZoomRatio
+        maxZoomRatio = state.maxZoomRatio
+        val target = requestedRatio.coerceIn(minZoomRatio, maxZoomRatio)
+        if (abs(target - currentZoomRatio) < 0.005f && target != 1f) return
+        currentZoomRatio = target
         try {
             activeCamera.cameraControl.setZoomRatio(target)
-            onZoomChanged(target, state.minZoomRatio, state.maxZoomRatio)
+            onZoomChanged(target, minZoomRatio, maxZoomRatio)
         } catch (_: Throwable) {
         }
     }
