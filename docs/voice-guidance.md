@@ -29,12 +29,12 @@ results enter exercise logic.
   "The target is the origin." instead of an empty movement phrase.
 - **Check a point**: no target; reports the continuous or intersection reading without ever
   saying "Correct".
-- **Incorrect intersection**: reports the actual intersection and, when directions are on,
-  a correction relative to that last actual mark, then explicitly states the next action,
-  e.g. `Your dot is at minus one, four. Move one square left, then place a new dot on
-  minus two, four. Do not erase your first mark.` The exercise remains active; the student
-  places another new dot without erasing the first. With directions off, it still states
-  where to place the replacement dot and not to erase.
+- **Incorrect intersection**: short real-time feedback gives the actual coordinate and
+  correction relative to the last actual mark, e.g.
+  `At minus one, four. Move one square left and draw again.` With directions off:
+  `At minus one, four. Draw on minus two, four.` The exercise remains active; the student
+  places another new dot without erasing the first. Readiness is `Ready. Target minus two,
+  four.` and success is `Correct.`
 - **Correct intersection**: `<coordinate>. Correct.` and `targetReached = true`; the mode and
   target stay visible.
 - **Between intersections / outside grid**: explicitly says it is not on a target (guided) or
@@ -62,6 +62,11 @@ results enter exercise logic.
   - `ExerciseVoiceSession.onAlignmentCue` speaks the same framing cue only once until
     `onAlignmentClear`/a new condition; tracking-loss guidance is owned by the one-shot
     `TrackingLost` safety event, not repeated alignment.
+  - Guidance/uncertainty/hand/zoom prompts are marked `transient`; `stopTransient()` cuts
+    stale speech immediately when the condition resolves (hand enters to draw, visibility
+    returns, page becomes ready, zoom changes) so completed actions do not keep hearing old
+    dialogue. Exercise feedback (`At ..., Move ... and draw again.`, `Correct.`) is concise
+    and not transient.
   - **Repeat** replays the last meaningful (safety/ready/exercise) cue, not alignment chatter,
     and is available even while paused.
   - **Pause/resume** stops current speech and suppresses automatic cues while paused;
@@ -120,12 +125,15 @@ Pure coordinator between live session events, `ExerciseLogic`, and `SpeechContro
   - Rotated page: `Rotate the page upright before moving it.` Physical movement directions
     are withheld until orientation is upright.
   - Unknown orientation, no markers, or a non-clean partial set of corners:
-    `I cannot clearly see all four page corners. Keep the whole page inside the camera view,
-    hold steady, and adjust zoom if needed.` This avoids telling a student to centre an
-    already-visible page when marker detection is the real issue.
+    `Can't see all four corners. Hold steady or adjust zoom.` This avoids telling a student
+    to centre an already-visible page when marker detection is the real issue.
   - Reliably upright page missing a clean left/right column or top/bottom row: conservative
-    single-direction cue such as `Move the page slightly right.` (only before a baseline is
-    active; ambiguous/diagonal missing sets use the corners-not-clear cue).
+    single-direction cue such as `Move page right.` (only before a baseline is active;
+    ambiguous/diagonal missing sets use the corners-not-clear cue).
+  - Live rectification requires all four marker IDs and allows 3 inlier corners per marker
+    (still 16-corner homography, live-only max error 3 mm) so a small shake/reflection on one
+    corner does not reject a clearly visible page; still-image rectification tests keep
+    their original strict defaults. Trusted four-marker IDs still required (Option A).
 - The analyzer reports `framingCue`/`pageOrientation` in `LiveFrameStatus`; rectification
   failures probe detected markers so orientation and framing cues remain available when
   markers are missing/occluded.
@@ -201,13 +209,13 @@ view coordinates; the stand should have a stable orientation reference for the s
 
 ## 5. Verification Status
 
-- **Host JVM tests**: 97 total, 0 failures, including Phase 06 suites/fixes:
-  `SpokenTextTest` (3), `ExerciseLogicTest` (8), `SpeechControllerTest` (6),
+- **Host JVM tests**: 99 total, 0 failures, including Phase 06 suites/fixes:
+  `SpokenTextTest` (3), `ExerciseLogicTest` (8), `SpeechControllerTest` (7),
   `ExerciseVoiceSessionTest` (7), `AlignmentCuePolicyTest` (4), `FramingGuidanceTest` (3),
   `LiveInteractionGraceTest` (6), `LivePageRegistrationTest` (3 incl. subpixel +
-  `InkDetector` no-false-misregistration), plus rotated/transient-registration regressions
-  in `LiveSessionControllerTest` (12).
-- **Host build/lint**: debug APK built (`versionCode=10`, `versionName=0.6.5-phase06`);
+  `InkDetector` no-false-misregistration), plus rotated/transient-registration and
+  single-geometry-glitch regressions in `LiveSessionControllerTest` (13).
+- **Host build/lint**: debug APK built (`versionCode=11`, `versionName=0.6.6-phase06`);
   lint `0 errors, 10 warnings` (pinned dependency updates + pre-existing `mipmap-anydpi-v26`
   notice); merged APK permissions contain only `CAMERA` plus AndroidX signature permission;
   no `INTERNET`/`ACCESS_NETWORK_STATE`; no PDFs/test-key/assets packaged.

@@ -139,9 +139,9 @@ The smoke probe generates `DICT_4X4_50` tag `0` into a white quiet-zone canvas a
 ### Built artifact (rebuilt after Phase 06)
 
 - **APK path**: `app/build/outputs/apk/debug/app-debug.apk`
-- **Size**: `206,778,695` bytes
-- **SHA-256**: `664dd094be923d5661adcd4d052537a597ffda2d446d956a48909a2f0b481c3f`
-- **Version**: `versionCode = 10`, `versionName = "0.6.5-phase06"`
+- **Size**: `206,762,311` bytes
+- **SHA-256**: `0b251949d2ced15963110168839ec3b509c4ff7d76b7aebd0d2f163d52598329`
+- **Version**: `versionCode = 11`, `versionName = "0.6.6-phase06"`
 - **Signing**: debug-signed (APK Signature Scheme v2 verified), not a release evaluation APK
 - **AndroidTest APK**: `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`
 - **Permissions verified after rebuild**: only `android.permission.CAMERA` plus AndroidX signature-level `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`; no `INTERNET` or `ACCESS_NETWORK_STATE`; no PDFs/test-key/assets packaged.
@@ -515,6 +515,15 @@ specification.
     - Fixes: raw-profile subpixel correlation + bilinear translation in `LivePageRegistration`; `LiveSessionConfig.registrationLostConfirmFrames = 2`, default `maxTrackingLostFrames = 8`; controller silent hold on transient registration jitter; one-shot alignment dedupe (`onAlignmentCue`/`onAlignmentClear`); alignment suppressed while `SpeechOutput.isSpeaking` and 5 s post-meaningful gap; TTS `UtteranceProgressListener`; clearer guided wording (`Move ..., then place a new dot on ..., Do not erase your first mark.`); Repeat/Pause/Resume moved below voice guidance card.
     - Outcome after fixes: **90 JVM tests, 0 failures**; `:app:lintDebug` 0 errors, 10 warnings; debug APK `versionCode=6`, `versionName=0.6.1-phase06`, size `206,762,311` bytes, SHA-256 `08a85ef03447715b027c2fe1a8b873428780f85e752a2e3cb0c5c89bfde262f3`; merged permissions only `CAMERA` + AndroidX internal signature permission; no PDFs/test-key/assets; APK installed successfully on phone `db67b538` (`versionCode=6`, `0.6.1-phase06`). Live voice/behavior retest by user pending.
 
+30. **`0.6.6-phase06` concise real-time UI/speech and shake-tolerant live rectification**
+    - User sent screenshots and feedback: screen looked like a wall of huge cards/paragraphs; speech was story-length and stale after actions completed; page was visibly in the preview yet app said part of page not fully visible and single shakes triggered `Insufficient inliers total=15 perMarker={0=4,1=4,2=3,3=4} requiredPerMarker=4`; zoom should support pinch.
+    - Fixes:
+      - Live-only rectification config allows `minInliersPerMarker=3` and `maxReprojectionErrorMm=3.0` with `ransacReprojectionThresholdMm=2.4` (still requires all 4 marker IDs detected and strict 16-corner homography; still-image defaults unchanged). Controller adds `geometryLostConfirmFrames=2` so a single shake does not emit `TrackingLost`.
+      - Shortened all spoken/exercise/framing cues to real-time phrases (`Ready. Target minus two, four.`, `At minus one, four. Move one square left and draw again.`, `Correct.`, `Dot unclear. Try again or press Check now.`, `Can't see all four corners. Hold steady or adjust zoom.`, `Hand hiding page. Finish your dot, then move your hand clear.`).
+      - Added `SpeechRequest.transient` + `SpeechController.stopTransient()`; framing/visibility/uncertainty/hand prompts are transient and stopped immediately when the condition resolves (hand enters, visibility/state returns ready, zoom changes). Defaults shortened (alignment gap 2 s, repeat 3 s).
+      - Rewrote `LiveCameraScreen` compactly: spoken cue + target at top, Repeat/Pause, preview early with pinch overlay, compact Zoom out/in + `Zoom N.Nx · pinch preview` + Reset, concise status + compact last-dot line, compact target controls/actions, voice status card only shown when voice is not ready; removed verbose raw error/status paragraphs.
+    - Outcome: **99 JVM tests, 0 failures** (`SpeechControllerTest` adds transient-stop regression; `LiveSessionControllerTest` adds single-shake geometry regression); lint 0 errors, 10 warnings, 3 hints; APK `versionCode=11`, `versionName=0.6.6-phase06`, size `206,762,311` bytes, SHA-256 `0b251949d2ced15963110168839ec3b509c4ff7d76b7aebd0d2f163d52598329`; installed and launched on `db67b538` with cleared logcat.
+
 ### 5.2 Device Tests
 
 #### Emulator (Executed — API 30 x86_64 AVD)
@@ -542,7 +551,7 @@ specification.
 - Real physical blank-worksheet + one-dot photo pair passed `LocalRealInkPairTest` (`tests="1" failures="0" errors="0" skipped="0"`): `OneDot` at `(84.9784, 68.4483)` mm, graph `(-1.0011, 4.0026)`, classification `OnIntersection(-1,4)`, radial error `0.0560 mm`. Photos were supplied outside Git, loaded from app-local `ink-pairs/`, and local copies removed afterward.
 - App shell cold launch and home screen were previously verified on this phone; TalkBack on device and physical 100 mm print-bar calibration remain pending.
 - **Phase 05 live camera**: rear preview `1440×1080`, analysis `1280×960`, Y-plane stride/rotation path verified with `PageReady`/`DotAccepted` logs; user also tested live drawing and reported occlusion-reset/multi-dot behavior; occlusion/NEEDS_RESET and subpixel jitter fixes built and installed; user chose Option A (strict 4-marker validation, voice framing in Phase 06, 1–2 covered markers never reset). Final live retest pending.
-- **Phase 06 voice/framing**: user tested live across `0.6.0`–`0.6.4`. `0.6.5-phase06` adds continuous two-finger pinch zoom on the camera preview while retaining accessible zoom buttons, plus the neutral missing-corners framing cue and live marker-detector tuning from `0.6.4`. Phone was not attached when `0.6.5` finished building, so it is **not yet installed**; physical phone verification of pinch zoom, TalkBack fallback buttons, framing cues, and final guided/free flow still pending.
+- **Phase 06 voice/framing**: user tested live across `0.6.0`–`0.6.5`; `0.6.6-phase06` adds concise real-time speech with stale-guidance cancellation, compact redesigned UI, pinch-to-zoom, and shake-tolerant live rectification (`minInliersPerMarker=3`, geometry loss needs 2 frames). Installed and launched on `db67b538` with cleared logs; physical retest of layout, speech timing, zoom/pinch framing, and dot flow pending.
 
 ### 5.3 User Observations
 
