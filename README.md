@@ -5,13 +5,14 @@ students checking physical ink dots plotted on a printed A4 graph worksheet. A r
 a stand looks down at the page, checks that the sheet is framed and clear, reads the newly
 added ink dot, and speaks feedback with local Android TextToSpeech.
 
-The current milestone is **Phase 04 — prove physical ink detection on canonical rectified
-page pairs**. Phases 01–03 provide the offline shell, Grid 01 geometry, and still-frame
-rectification; Phase 04 adds a pure-Kotlin, target-free newly-visible-ink detector with
-quality, registration, illumination normalization, component filtering, and an optional
-local real-photo pair test path. The project contract and specifications live in
-[AGENTS.md](AGENTS.md), [docs/geometry.md](docs/geometry.md),
-[docs/rectification.md](docs/rectification.md), and [docs/ink-detection.md](docs/ink-detection.md).
+The current milestone is **Phase 05 — connect the live camera**. Phases 01–04 provide the
+offline shell, Grid 01 geometry, still-frame rectification, and target-free ink detection;
+Phase 05 binds rear CameraX Preview + ImageAnalysis, copies Y-plane frames safely, and adds
+the pure-Kotlin live session controller with stability/occlusion/registration safeguards,
+manual Check now, explicit baseline reset, and live-only jitter stabilization. The project
+contract and specifications live in [AGENTS.md](AGENTS.md), [docs/geometry.md](docs/geometry.md),
+[docs/rectification.md](docs/rectification.md), [docs/ink-detection.md](docs/ink-detection.md),
+and [docs/live-camera.md](docs/live-camera.md).
 
 ## What exists so far
 
@@ -52,13 +53,23 @@ local real-photo pair test path. The project contract and specifications live in
   synthetic instrumentation suite passed with 0 failures, and a real printed blank-worksheet
   + one-dot photo pair returned `OneDot` at page `(84.9784, 68.4483)` mm with `0.056 mm`
   radial error (graph `(-1.0011, 4.0026)`).
+- Phase 05 live CameraX camera path: rear `Preview` + `ImageAnalysis` bound to lifecycle with
+  `KEEP_ONLY_LATEST`, dedicated analysis executor, stride/crop/rotation-aware Y-plane copy,
+  exactly-once `ImageProxy` close in `finally`, owned frames, shared CameraX `ViewPort`,
+  bounded 1280×960 analysis selection with debug dimension logging, and release of temporary
+  Mats. `LiveSessionController` is pure Kotlin and runs searching → stabilizing → ready →
+  change/occlusion → clear candidate → accepted/uncertain with manual **Check now**;
+  baseline freezes during writing, updates once per accepted dot, and stale callbacks after
+  reset/background/restart are ignored. Missing/covered markers (one or two ArUco boxes) are
+  re-acquirable tracking loss, not a forced reset (Option A: strict four-marker validation
+  retained; voice framing in Phase 06).
 - No `INTERNET` permission, no backend, no accounts, no analytics, no test-key packaging,
   and no real camera-capture packaging.
 
-Live CameraX preview, exercise logic, and speech feedback arrive in later phases; the app
-does not pretend to read dots or show a camera feed yet. Worksheet fixtures are rendered
-locally from the original worksheet only by `tools/render_fixtures.sh` and are packaged into
-the instrumentation test APK, never the main APK or test key.
+Exercise logic and local speech feedback arrive in Phase 06; the app does not yet speak.
+Worksheet fixtures are rendered locally from the original worksheet only by
+`tools/render_fixtures.sh` and are packaged into the instrumentation test APK, never the main
+APK or test key.
 
 ## Requirements
 
@@ -130,7 +141,7 @@ resolve from the official Google Maven and Maven Central repositories.
 app/src/main/java/com/cephaliclabs/graphtouch/
 ├── geometry/   Grid 01 models, conversions, marker lookup, and classification (pure Kotlin)
 ├── vision/     OpenCV rectification, canonical page, and pure-Kotlin ink detection
-├── camera/     Pure Kotlin camera permission policy
+├── camera/     Camera permission policy, Y-plane copy, live session controller, CameraX binding
 ├── exercise/   Exercise mode definitions
 ├── speech/     Speech package placeholder (local TTS adapter in Phase 06)
 └── ui/         Compose home screen and high-contrast theme

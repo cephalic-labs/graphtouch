@@ -1,7 +1,7 @@
 # GraphTouch Project Status
 
-**Current Phase**: Phase 04 — Prove Physical Ink Detection + Review Fixes (**Host JVM + physical phone instrumentation + real blank/one-dot physical pair complete; TalkBack/print-scale still pending**)
-**Repository base**: branch `phase-04-ink-detection` from `main` (`a0b72b8`) with Phase 04 changes committed; no pushes made
+**Current Phase**: Phase 05 — Connect the Live Camera (**Implementation + JVM synthetic streams complete; live phone retest + Phase 06 voice framing pending**)
+**Repository base**: branch `phase-05-live-camera` from `main` (`4b34f1c`) with Phase 05 changes committed; no pushes made
 **Last updated**: 2026-12-18
 
 ---
@@ -29,7 +29,12 @@
   - Pure Kotlin `InkDetector.detectNewInk(baseline, later, config)` receives no target; checks quality and registration first; robust bright-pixel illumination normalization; signed/saturating newly-darkened mask; closing across grid lines; physical-unit component/darkness/shape filtering; continuous centroid with `Grid01` classification; results `NoNewInk` / `OneDot` / `Ambiguous` / `Unreadable`.
   - `Isolation`: detector input is only two canonical grayscale pages + config; no pen band, hand location, target, or test sequence.
   - 10 pure-JVM detector tests + full JVM suite pass; 24 phone instrumentation tests (22 executed + 2 optional local-photo skips) cover 2–4 mm dots, axes, edges, outer-border `Outside`, between-cell, blank/existing/identical/three-frame sequences, simultaneous marks, exposure differences, shifted misregistration, blur/broad-change/rejected-shape rejection; optional local real-photo pair test skips when absent.
-- [ ] **Phase 05 — Connect the live camera**
+- [x] **Phase 05 — Connect the live camera** (implementation + synthetic observation streams complete; live camera binding verified on phone; final physical occlusion/sequential-dot retest + voice framing in Phase 06)
+  - Rear CameraX `Preview` + `ImageAnalysis` bound to lifecycle with `KEEP_ONLY_LATEST`, dedicated single-thread analysis executor, stride/crop/rotation-aware Y-plane copy, exactly-once `ImageProxy.close()` in `finally`, owned byte data before processing, shared CameraX `ViewPort`, 1280×960 resolution selection and debug dimension logging.
+  - Pure-Kotlin `LiveSessionController` with states SEARCHING/STABILIZING/READY/CHANGE_OR_OCCLUSION/CLEAR_CANDIDATE/TRACKING_LOST/UNCERTAIN/NEEDS_RESET; baseline freezes, updates once after one stable accepted dot, manual Check now reruns all safety checks, explicit confirmed reset, generation-based stale callback rejection.
+  - Accessibility decision Option A: strict four-marker rectification retained; blind students are not asked to visually verify boxes (fixed stand/jig + voice framing in Phase 06). Hand/pen covering one or two markers is re-acquirable `TRACKING_LOST` and never forces reset.
+  - Live-only `LivePageRegistration` bounded translation reacquisition + `LivePageSmoothing` 3×3 binomial smoothing suppress subpixel rectification/focus false changes while preserving 2–4 mm dots.
+  - 17 new JVM tests (10 session controller, 2 registration, 3 inspection/smoothing, 2 Y-plane copy) — total suite **57 JVM tests passing**.
 - [ ] **Phase 06 — Make the exercise usable by ear**
 - [ ] **Phase 07 — Optional hand and pen assistance (only after core works)**
 - [ ] **Phase 08 — Two-phone acceptance test**
@@ -123,12 +128,12 @@ The smoke probe generates `DICT_4X4_50` tag `0` into a white quiet-zone canvas a
 - Verified APK permissions after merge: `android.permission.CAMERA` plus AndroidX's signature-level `com.cephaliclabs.graphtouch.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`. No `INTERNET`, no `ACCESS_NETWORK_STATE`.
 - APK scan found no PDFs, no `GraphTouch-Test-Key.pdf` data, and no `assets/` entries.
 
-### Built artifact (rebuilt after Phase 04)
+### Built artifact (rebuilt after Phase 05)
 
 - **APK path**: `app/build/outputs/apk/debug/app-debug.apk`
-- **Size**: `206,710,824` bytes
-- **SHA-256**: `9f4c43ba645435c29d8e9516d8bc065779f38821c9810eda2cda26ac62a28119`
-- **Version**: `versionCode = 3`, `versionName = "0.4.0-phase04"`
+- **Size**: `206,791,282` bytes
+- **SHA-256**: `35f78a202f5307120e33f665300cf88e0b580732304ff3dc5b23bc67f6d4eaaa`
+- **Version**: `versionCode = 4`, `versionName = "0.5.0-phase05"`
 - **Signing**: debug-signed (APK Signature Scheme v2 verified), not a release evaluation APK
 - **AndroidTest APK**: `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`
 - **Permissions verified after rebuild**: only `android.permission.CAMERA` plus AndroidX signature-level `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`; no `INTERNET` or `ACCESS_NETWORK_STATE`; no PDFs/test-key/assets packaged.
@@ -243,6 +248,57 @@ See [docs/ink-detection.md](ink-detection.md) for the full result/config/pipelin
 
 ---
 
+## 4.5 Phase 05 Implementation Summary — Live Camera
+
+See [docs/live-camera.md](live-camera.md) for full binding/controller/accessibility/registration
+specification.
+
+### Production code
+
+- `camera/LiveSessionModels.kt` / `LiveSessionController.kt` — pure Kotlin state machine and
+  timestamped observation/event models (no Android/OpenCV dependencies).
+- `camera/YPlaneFrame.kt` — `OwnedGrayFrame` + `YPlaneFrameCopier` honoring rowStride,
+  pixelStride, cropRect and rotation degrees.
+- `camera/LiveFrameInspection.kt` — canonical-page clarity/foreground/motion inspection with
+  config thresholds in units/mm.
+- `camera/LivePageRegistration.kt` — bounded whole-pixel translation reacquisition from
+  high-frequency grid profiles; persistent unreliable registration drives reset requirement.
+- `camera/LivePageSmoothing.kt` — live-only 3×3 binomial smoothing for subpixel jitter.
+- `camera/LiveFrameAnalyzer.kt` — CameraX `ImageAnalysis.Analyzer`: copy Y plane, close
+  ImageProxy once in finally, rectify frame, inspect, align/smooth, run Phase 04 InkDetector
+  against frozen baseline, feed `LiveSessionController`, update baseline once on PageReady /
+  DotAccepted, log debug dimensions/frame metrics.
+- `camera/LiveCameraSession.kt` — lifecycle-bound rear `Preview` + `ImageAnalysis`, shared
+  `ViewPort`, resolution selection, dedicated analysis executor, CameraX cleanup, reset /
+  Check now / background generation handling.
+- `ui/LiveCameraScreen.kt` — live preview, accessible status/live region, **Check now**,
+  **New sheet / Reset baseline** with confirmation dialog, **Back**; home actions route into
+  live camera after camera permission grant.
+- `ui/GraphTouchApp.kt` — pending permission mode opens live camera on grant; home status
+  updated.
+
+### Option A accessibility decision
+
+- Strict four-marker validation remains (no 3-marker fallback).
+- Blind students are not expected to visually find/check ArUco boxes; framing will be spoken
+  in Phase 06 with a recommended fixed overhead stand/jig.
+- Covering one or two markers with hand/pen is normal `TRACKING_LOST` occlusion: baseline is
+  frozen, scoring suspended, and automatic reacquisition occurs once the full page is visible;
+  it never forces reset. Only persistent clear-page registration failure requires explicit
+  reset (with confirmation explaining existing dots become background).
+- Full local voice framing/correction agent is scheduled for Phase 06 as requested.
+
+### Live device findings fixed
+
+- Initial live phone logs showed repeated false `MISREGISTERED_FRAME`/`BROAD_CHANGE` from
+  subpixel rectification/focus jitter; fixed with bounded translation alignment + identical
+  3×3 smoothing on baseline/candidate.
+- Initial live logs showed hand covering markers caused `NEEDS_RESET` after 3 frames and
+  ignored accepted dots; fixed controller to treat geometry/occlusion loss as re-acquirable
+  `TRACKING_LOST` with a dedicated 12-frame missing-marker regression test.
+
+---
+
 ## 5. Verification Log
 
 ### 5.1 Host Checks / Tests (Executed)
@@ -344,6 +400,21 @@ See [docs/ink-detection.md](ink-detection.md) for the full result/config/pipelin
     - Outcome: **BUILD SUCCESSFUL**; `tests="1" failures="0" errors="0" skipped="0"`; logcat result: `OneDot` at page `(84.9784, 68.4483)` mm, graph `(-1.0011, 4.0026)`, classification `OnIntersection(-1, 4)`, radial error `0.0560 mm`; candidate area `3.625 mm²`, equivalent diameter `2.148 mm`, bounding `2.0 × 2.25 mm`, aspect `1.125`, fill `0.806`, mean darkening `77.6`, mean normalized later `95.5`.
     - An initially mis-supplied Test Key photograph was recognized and deleted unprocessed; the retaken worksheet pair above produced the result. Local app-storage and temp copies of the photos were deleted after the run; no real captures are in Git or APK.
 
+19. **Phase 05 host JVM tests**
+    - Command: `./gradlew :app:testDebugUnitTest --no-daemon --console=plain`
+    - Outcome: **BUILD SUCCESSFUL**; total **57 JVM tests, 0 failures**: CameraAccessPolicy 9, LiveFrameInspection 3, LivePageRegistration 2, LiveSessionController 10, YPlaneFrame 2, Grid01 16, CanonicalHomography 5, InkDetectorJvm 10.
+    - New synthetic streams cover consecutive stable baseline / elapsed-time non-proof, accept once & duplicate identical frames, flicker/inconsistent candidates, occlusion & stationary hand/pen, ambiguous/unreadable withholding, tracking loss/reacquire/reset, **hand covering markers 12 frames without reset**, reset/camera-restart generation stale callbacks, manual Check now safety, stale/out-of-order/duplicate frames, Y-plane stride/crop, registration alignment, and subpixel-jitter smoothing with dot preservation.
+
+20. **Phase 05 build/lint/package checks**
+    - Command: `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --no-daemon --console=plain`
+    - Outcome: **BUILD SUCCESSFUL**; lint **0 errors, 10 warnings**; APK `versionCode = 4`, `versionName = "0.5.0-phase05"`, size `206,791,282` bytes, SHA-256 `35f78a202f5307120e33f665300cf88e0b580732304ff3dc5b23bc67f6d4eaaa`.
+
+21. **Phase 05 live phone camera observations (partial gate)**
+    - Device `23122PCD1I` (Android 16 / API 36): live CameraX bound rear preview `1440×1080` + analysis `1280×960`, viewPort `11/9`, Y-plane `1280×960 rowStride=1280 pixelStride=1 rotation=90°`; debug logging confirmed actual dimensions.
+    - Live logs observed `PageReady`, `DotAccepted`, status UI and analyzer frames. Logs also exposed two bugs: subpixel rectification/focus jitter produced false `MISREGISTERED_FRAME`/`BROAD_CHANGE` (fixed by bounded `LivePageRegistration` + identical `LivePageSmoothing`), and hand covering corner markers produced `NEEDS_RESET` after 3 frames and silently suppressed later dots (fixed as re-acquirable `TRACKING_LOST`; dedicated regression test added).
+    - Latest APK with all fixes installed on phone; final user retest for sequential dots without reset and one/two covered markers after Option A decision remains pending.
+    - Decision with user: **Option A** — keep strict 4-marker validation, no 3-marker fallback; use fixed stand/jig + full local voice framing in Phase 06; hand/pen covering 1–2 markers must never trigger reset.
+
 ### 5.2 Device Tests
 
 #### Emulator (Executed — API 30 x86_64 AVD)
@@ -370,6 +441,7 @@ See [docs/ink-detection.md](ink-detection.md) for the full result/config/pipelin
 - Device `23122PCD1I` (`db67b538`), Android 16 / API 36; latest APK built and synthetic phone instrumentation suite passed `tests="24" failures="0" errors="0" skipped="2"`.
 - Real physical blank-worksheet + one-dot photo pair passed `LocalRealInkPairTest` (`tests="1" failures="0" errors="0" skipped="0"`): `OneDot` at `(84.9784, 68.4483)` mm, graph `(-1.0011, 4.0026)`, classification `OnIntersection(-1,4)`, radial error `0.0560 mm`. Photos were supplied outside Git, loaded from app-local `ink-pairs/`, and local copies removed afterward.
 - App shell cold launch and home screen were previously verified on this phone; TalkBack on device and physical 100 mm print-bar calibration remain pending.
+- **Phase 05 live camera**: rear preview `1440×1080`, analysis `1280×960`, Y-plane stride/rotation path verified with `PageReady`/`DotAccepted` logs; user also tested live drawing and reported occlusion-reset/multi-dot behavior; occlusion/NEEDS_RESET and subpixel jitter fixes built and installed; user chose Option A (strict 4-marker validation, voice framing in Phase 06, 1–2 covered markers never reset). Final live retest pending.
 
 ### 5.3 User Observations
 
@@ -380,6 +452,31 @@ See [docs/ink-detection.md](ink-detection.md) for the full result/config/pipelin
 ---
 
 ## 6. Changed Files
+
+### Phase 05 (committed on branch `phase-05-live-camera`)
+
+Created:
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveSessionModels.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveSessionController.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveFrameInspection.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LivePageRegistration.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LivePageSmoothing.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/YPlaneFrame.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveFrameStatus.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveFrameAnalyzer.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveCameraSession.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/ui/LiveCameraScreen.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/camera/LiveSessionControllerTest.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/camera/LiveFrameInspectionTest.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/camera/LivePageRegistrationTest.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/camera/YPlaneFrameTest.kt`
+- `docs/live-camera.md`
+
+Modified:
+- `app/src/main/java/com/cephaliclabs/graphtouch/ui/GraphTouchApp.kt` — live camera navigation after permission
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/CameraAccessPolicy.kt` — granted message references live camera
+- `app/build.gradle.kts` — `versionCode = 4`, `versionName = "0.5.0-phase05"`
+- `README.md`, `docs/STATUS.md`
 
 ### Phase 04 (committed on branch `phase-04-ink-detection`)
 
@@ -478,18 +575,17 @@ Preserved unmodified:
 
 ## 7. Remaining Blockers & Outstanding Physical Checks
 
-1. **Broader physical validation still pending**: one real blank + one-dot pair passed; multi-dot, lighting/shadow, paper movement, varied ink/pen, and live camera-frame stability still need validation with the live CameraX path in Phase 05.
-2. **TalkBack + physical print checks**: TalkBack hardware walkthrough and 100% print calibration (100 mm scale bar measurement) remain pending.
-3. **Session-local toolchain**: JDK 21 and Android SDK 36 are outside the repository; a fresh machine needs JDK 17+ and Android SDK Platform 36 / Build-Tools 36.0.0 (or deliberate version update).
-4. **Phase 05 camera/stand setup**: overhead stand geometry, lighting, and live camera frames must be validated when CameraX live capture is connected.
+1. **Final live phone retest pending**: verify latest installed APK for sequential blank → dot → second dot without manual reset, and hand covering one/two corner markers auto-reacquiring without reset. Synthetic controller tests pass; live logs already showed camera binding/PageReady/DotAccepted before latest fixes.
+2. **Phase 06 full local voice agent required next**: blind students cannot visually inspect ArUco boxes/preview; implement complete offline TTS + framing/correction cues (per user Option A decision and "perfectly implemented next phase"). A fixed overhead stand/jig is recommended physical aid; no tactile navigation claims on flat paper.
+3. **TalkBack + physical print checks**: TalkBack hardware walkthrough and 100% print calibration (100 mm scale bar measurement) remain pending.
+4. **Session-local toolchain**: JDK 21 and Android SDK 36 are outside the repository; a fresh machine needs JDK 17+ and Android SDK Platform 36 / Build-Tools 36.0.0 (or deliberate version update).
 
 ---
 
 ## 8. Next Step & Next Acceptance Test
 
-- **Next step**: Implement **Phase 05 — Connect the live camera**: bind rear CameraX Preview + ImageAnalysis to lifecycle with `KEEP_ONLY_LATEST`, dedicated analysis executor, exactly-once `ImageProxy` close in `finally`, Y-plane stride/crop/rotation handling with owned copies, resolution selection, shared overlay transform, and bounded frame work.
-- **Next acceptance test (Phase 05 gate)**:
-  - Pure testable session controller with timestamped observations: searching → stable page → clear baseline → ready → change/occlusion → clear candidate → accepted/uncertain → ready; freeze baseline during writing, update once after accepted mark, reject covered/unstable paper, suspend on tracking loss, ignore stale callbacks after reset/background/camera restart.
-  - Synthetic observation stream tests for duplicates, flicker, movement, occlusion, reset, stale callbacks; live blank → miss → correction sequence on the physical phone if possible.
-- **Phase 04 handoff**: `InkDetector` + canonical page conversions + review fixes + 10 JVM detector tests + 9 phone ink instrumentation tests + real physical blank/one-dot pair are complete. Host: **40 JVM tests** pass; physical phone (Android 16): synthetic suite `tests="24" failures="0" errors="0" skipped="2"`; real pair `LocalRealInkPairTest` passed (`OneDot` at `(84.9784, 68.4483)` mm, graph `(-1.0011, 4.0026)`, radial error `0.0560 mm`); lint 0 errors.
-- **Remaining before live camera acceptance**: measure the printed 100 mm scale bar, run TalkBack walkthrough, and validate multi-dot/shadow/lighting/live-frame behavior in Phase 05. Existing APK SHA-256: `9f4c43ba645435c29d8e9516d8bc065779f38821c9810eda2cda26ac62a28119`.
+- **Next step**: Implement **Phase 06 — Make the exercise usable by ear**: pure Kotlin exercise logic consuming accepted observations, configurable Guided practice (default `(-2,4)`) and Check a point free mode, directions from origin then corrections relative to last actual mark, wrong mark updates baseline and keeps exercise active, suppress-directions option; `SpeechOutput` interface + local Android `TextToSpeech` adapter with offline English voice selection, initialization/error/retry/shutdown, no network fallback, natural spoken numbers/signed coordinates, cue priority/cancellation/throttling, Repeat/Pause-Resume/Check now/New sheet with confirmation, visible spoken content, TalkBack-friendly large high-contrast controls; **voice framing guidance** for page positioning including missing markers, “Centre the page under the camera”, directional cues only when orientation reliable, rotated-page request upright, hand covering markers/corners cue.
+- **Next acceptance test (Phase 06 gate)**:
+  - Pure Kotlin tests with fake speech and fake observation streams: incorrect point, correction, free mode, between-grid, interruption, unavailable offline voice, suppressed directions, spoken phrasing examples ("Your dot is at minus one, four. Move one square left." then "Minus two, four. Correct."), never confirm ambiguous.
+  - Real flow in airplane mode and TalkBack developer check on phone when possible; verify full live sequential blank → miss → correction with no reset for hand occlusion.
+- **Phase 05 handoff**: CameraX live path + pure live session controller + alignment/smoothing + Option A occlusion policy implemented; **57 JVM tests** pass; lint 0 errors; APK `0.5.0-phase05` SHA-256 `35f78a202f5307120e33f665300cf88e0b580732304ff3dc5b23bc67f6d4eaaa` installed on phone. Final physical retest and voice framing remain before full live gate sign-off.
