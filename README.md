@@ -5,11 +5,13 @@ students checking physical ink dots plotted on a printed A4 graph worksheet. A r
 a stand looks down at the page, checks that the sheet is framed and clear, reads the newly
 added ink dot, and speaks feedback with local Android TextToSpeech.
 
-The current milestone is **Phase 03 — single-photo rectification with Grid 01 validation**.
-The Phase 01 shell and Phase 02 geometry are complete; Phase 03 rectifies clean worksheet
-fixtures on an API 30 emulator, while physical phone camera tests remain pending. The project
-contract and worksheet geometry live in [AGENTS.md](AGENTS.md),
-[docs/geometry.md](docs/geometry.md), and [docs/rectification.md](docs/rectification.md).
+The current milestone is **Phase 04 — prove physical ink detection on canonical rectified
+page pairs**. Phases 01–03 provide the offline shell, Grid 01 geometry, and still-frame
+rectification; Phase 04 adds a pure-Kotlin, target-free newly-visible-ink detector with
+quality, registration, illumination normalization, component filtering, and an optional
+local real-photo pair test path. The project contract and specifications live in
+[AGENTS.md](AGENTS.md), [docs/geometry.md](docs/geometry.md),
+[docs/rectification.md](docs/rectification.md), and [docs/ink-detection.md](docs/ink-detection.md).
 
 ## What exists so far
 
@@ -39,13 +41,24 @@ contract and worksheet geometry live in [AGENTS.md](AGENTS.md),
   copy. Instrumentation fixtures cover 90/180/270° rotations, perspective skew, missing tag,
   duplicate ID, rotation metadata, mirror preprocessing, and input/validation failures; clean
   fixtures measured ≤`0.18 mm` maximum recovery error (target ≤`2 mm`).
+- Phase 04 newly-visible-ink detection in pure Kotlin (`InkDetector.detectNewInk`) consuming
+  only a clear canonical baseline and later page, with no target input: contrast/sharpness
+  quality checks, grid-profile registration, robust illumination normalization, signed
+  saturating darkening mask, morphological closing across grid lines, physical-unit
+  connected-component/darkness/shape filtering, continuous centroid page-mm output, and
+  `NoNewInk` / `OneDot` / `Ambiguous` / `Unreadable` results. Repeated identical frames emit
+  no new event. A debug-only `LocalRealInkPairTest` path accepts local-only photo pairs from
+  app external storage and skips when absent. On a physical Android 16 phone, the 24-test
+  synthetic instrumentation suite passed with 0 failures, and a real printed blank-worksheet
+  + one-dot photo pair returned `OneDot` at page `(84.9784, 68.4483)` mm with `0.056 mm`
+  radial error (graph `(-1.0011, 4.0026)`).
 - No `INTERNET` permission, no backend, no accounts, no analytics, no test-key packaging,
   and no real camera-capture packaging.
 
-Live CameraX preview, physical ink detection, and speech feedback arrive in later phases; the
-app does not pretend to read dots or show a camera feed yet. Phase 03 worksheet fixtures are
-rendered locally from the original worksheet only by `tools/render_fixtures.sh` and are
-packaged into the instrumentation test APK, never the main APK or test key.
+Live CameraX preview, exercise logic, and speech feedback arrive in later phases; the app
+does not pretend to read dots or show a camera feed yet. Worksheet fixtures are rendered
+locally from the original worksheet only by `tools/render_fixtures.sh` and are packaged into
+the instrumentation test APK, never the main APK or test key.
 
 ## Requirements
 
@@ -81,7 +94,8 @@ Compile the instrumentation test APK (works without a device):
 ```
 
 Run the device instrumentation suite on a connected/authorized device or emulator (OpenCV
-tag-0 smoke test, Phase 03 rectification fixtures, and debug preview test):
+tag-0 smoke test, Phase 03 rectification fixtures, debug preview test, and Phase 04 ink
+detection fixtures):
 
 ```bash
 ./gradlew :app:connectedDebugAndroidTest
@@ -115,7 +129,7 @@ resolve from the official Google Maven and Maven Central repositories.
 ```text
 app/src/main/java/com/cephaliclabs/graphtouch/
 ├── geometry/   Grid 01 models, conversions, marker lookup, and classification (pure Kotlin)
-├── vision/     OpenCV initialisation, marker detection, homography rectification, canonical page
+├── vision/     OpenCV rectification, canonical page, and pure-Kotlin ink detection
 ├── camera/     Pure Kotlin camera permission policy
 ├── exercise/   Exercise mode definitions
 ├── speech/     Speech package placeholder (local TTS adapter in Phase 06)

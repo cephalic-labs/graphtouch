@@ -1,8 +1,8 @@
 # GraphTouch Project Status
 
-**Current Phase**: Phase 03 — Rectify One Photograph + Review Fixes (**Complete on host + API 30 emulator; physical phone images pending**)
-**Repository base**: branch `phase-03-rectify-photograph` from `main` (`d5cf98a`) with Phase 03 changes committed; no pushes made
-**Last updated**: 2026-12-17
+**Current Phase**: Phase 04 — Prove Physical Ink Detection + Review Fixes (**Host JVM + physical phone instrumentation + real blank/one-dot physical pair complete; TalkBack/print-scale still pending**)
+**Repository base**: branch `phase-04-ink-detection` from `main` (`a0b72b8`) with Phase 04 changes committed; no pushes made
+**Last updated**: 2026-12-18
 
 ---
 
@@ -25,7 +25,10 @@
   - Canonical `CanonicalPage`: single `4 px/mm` page-mm ↔ raster definition, `840 × 1188` `CV_8UC1` warp, deterministic release of temporary Mats, debug-only `DebugRectifiedPreview` on a separate ARGB bitmap copy.
   - Fixtures rendered from original worksheet PDF via `tools/render_fixtures.sh` (test APK asset only): upright, 90/180/270° rotations, perspective skew, missing marker, duplicate ID, rotation metadata, mirror preprocessing, grayscale, invalid inputs; `LocalRealFrameTest` optional path skips when no local real PNGs are supplied.
   - Emulator measurements (max recovery error): upright/rotations `0.1672 mm`, skew `0.1750 mm`; canonical marker corner error `0.250–0.354 mm`; all well below the `2.0 mm` target.
-- [ ] **Phase 04 — Prove physical ink detection**
+- [x] **Phase 04 — Prove physical ink detection** (host/JVM + physical phone instrumentation + real blank/one-dot physical pair complete; TalkBack/print-scale still pending)
+  - Pure Kotlin `InkDetector.detectNewInk(baseline, later, config)` receives no target; checks quality and registration first; robust bright-pixel illumination normalization; signed/saturating newly-darkened mask; closing across grid lines; physical-unit component/darkness/shape filtering; continuous centroid with `Grid01` classification; results `NoNewInk` / `OneDot` / `Ambiguous` / `Unreadable`.
+  - `Isolation`: detector input is only two canonical grayscale pages + config; no pen band, hand location, target, or test sequence.
+  - 10 pure-JVM detector tests + full JVM suite pass; 24 phone instrumentation tests (22 executed + 2 optional local-photo skips) cover 2–4 mm dots, axes, edges, outer-border `Outside`, between-cell, blank/existing/identical/three-frame sequences, simultaneous marks, exposure differences, shifted misregistration, blur/broad-change/rejected-shape rejection; optional local real-photo pair test skips when absent.
 - [ ] **Phase 05 — Connect the live camera**
 - [ ] **Phase 06 — Make the exercise usable by ear**
 - [ ] **Phase 07 — Optional hand and pen assistance (only after core works)**
@@ -44,7 +47,7 @@
 | JDK used | Amazon Corretto `21.0.13.1` (`javac 21.0.13.1`) | Session-local, outside repository |
 | Android SDK used | Platform `36` (rev 2), Build-Tools `36.0.0`, Platform-Tools `37.0.3` | Session-local, outside repository; selected via `ANDROID_HOME`, no `local.properties` in repo |
 | Gradle | Checked-in wrapper uses Gradle `8.13` | Wrapper distribution cached locally from official distribution zip while `services.gradle.org` HEAD check was timing out |
-| Devices | No physical phone attached; API 30 x86_64 emulator provisioned for device checks | Emulator passed cold launch, permission-flow checks, and OpenCV smoke test; physical phone pending |
+| Devices | Physical phone `23122PCD1I` (`db67b538`), Android 16 / API 36 attached/authorized; API 30 emulator image was being re-provisioned | Phone passed full synthetic instrumentation `tests="24" failures="0" errors="0" skipped="2"`; real image pair and TalkBack/print checks pending |
 
 ### Pinned app dependencies (`gradle/libs.versions.toml`)
 
@@ -120,12 +123,12 @@ The smoke probe generates `DICT_4X4_50` tag `0` into a white quiet-zone canvas a
 - Verified APK permissions after merge: `android.permission.CAMERA` plus AndroidX's signature-level `com.cephaliclabs.graphtouch.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`. No `INTERNET`, no `ACCESS_NETWORK_STATE`.
 - APK scan found no PDFs, no `GraphTouch-Test-Key.pdf` data, and no `assets/` entries.
 
-### Built artifact (rebuilt after Phase 03 + review fixes)
+### Built artifact (rebuilt after Phase 04)
 
 - **APK path**: `app/build/outputs/apk/debug/app-debug.apk`
-- **Size**: `206,626,029` bytes
-- **SHA-256**: `f4cb34077b11a8ad3bfa4b55cf91460cc019e4b431e834f2ad0526b9102cee30`
-- **Version**: `versionCode = 2`, `versionName = "0.3.0-phase03"`
+- **Size**: `206,710,824` bytes
+- **SHA-256**: `9f4c43ba645435c29d8e9516d8bc065779f38821c9810eda2cda26ac62a28119`
+- **Version**: `versionCode = 3`, `versionName = "0.4.0-phase04"`
 - **Signing**: debug-signed (APK Signature Scheme v2 verified), not a release evaluation APK
 - **AndroidTest APK**: `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`
 - **Permissions verified after rebuild**: only `android.permission.CAMERA` plus AndroidX signature-level `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`; no `INTERNET` or `ACCESS_NETWORK_STATE`; no PDFs/test-key/assets packaged.
@@ -201,6 +204,45 @@ See [docs/rectification.md](rectification.md) for the full unit/validation/fixtu
 
 ---
 
+## 4.4 Phase 04 Implementation Summary — Physical Ink Detection
+
+See [docs/ink-detection.md](ink-detection.md) for the full result/config/pipeline specification.
+
+### Production code
+
+- `vision/CanonicalGrayPage.kt` — immutable pure-Kotlin `840 × 1188` 8-bit canonical grayscale page buffer.
+- `vision/OpenCvCanonicalPage.kt` — `fromMat` / `toMat` CV_8UC1 canonical page conversion helpers.
+- `vision/InkDetectionModels.kt` — `InkDetectionConfig` (all thresholds with units), `UnreadableReason`, `InkCandidate`, `InkDiagnostics`, sealed `InkDetectionResult` (`NoNewInk`, `OneDot(positionMm, diagnostics)`, `Ambiguous`, `Unreadable`).
+- `vision/InkDetector.kt` — stateless target-free `detectNewInk(baseline, later, config)`:
+  - canonical ROI = grid bounds plus `roiBorderMm`;
+  - quality checks (exposure mean, contrast std, Laplacian sharpness);
+  - grid-profile registration (reject nonzero shift / low correlation);
+  - robust linear illumination gain/offset fit on bright pixels only;
+  - signed saturating newly-darkened mask `max(0, baseline - normalizedLater)`;
+  - binary closing across printed grid lines/axes;
+  - 8-connected component filtering by physical area/extent/aspect/fill/darkness;
+  - continuous centroid -> `CanonicalPage.rasterToPageMm` -> `Grid01.classify`; never snaps or clamps.
+  - broad changed regions return `Unreadable(BROAD_CHANGE)`; non-dot changes return `Unreadable(REJECTED_CHANGE_SHAPE)`; competing dot candidates return `Ambiguous`.
+
+### Tests and debug real-pair path
+
+- `app/src/test/java/.../vision/InkDetectorJvmTest.kt` — 10 pure-JVM synthetic-grid tests (2–4 mm dots, blank/three-frame/existing marks, axes/edges/outer-border/between-cell, two marks, exposure normalization, shifted/broad/low-quality/rejected-shape/saturated-paper reasons).
+- `app/src/androidTest/java/.../vision/InkDetectorTest.kt` — instrumentation tests using the actual rectified worksheet fixture and canonical Mat conversions; includes all Phase 04 required fixture categories.
+- `app/src/androidTest/java/.../vision/LocalPhotoFixtures.kt` — shared local photo decode with EXIF orientation mapping.
+- `LocalRealFrameTest.kt` updated to use shared loader; `LocalRealInkPairTest.kt` optional debug-only local pair path (`files/ink-pairs/baseline.*` + `later.*`) using Phase 03 rectification then `InkDetector`, skipped when absent.
+- `app/build.gradle.kts` version bumped to `versionCode = 3`, `versionName = "0.4.0-phase04"`.
+
+### Phase 04 review fixes
+
+- `fitIllumination` replaced plain OLS with deterministic two-point RANSAC + inlier OLS refinement (`illuminationInlierToleranceGray`, `illuminationRansacTrials`, `illuminationMaxSamples` in config) and a uniform/saturated bright-paper fallback (identity gain + mean offset), so identical saturated frames no longer return `ILLUMINATION_MISMATCH` and medium shadows do not tilt normalization.
+- `REJECTED_CHANGE_SHAPE` now takes precedence over `OneDot`: one valid dot plus any rejected changed region returns `Unreadable(REJECTED_CHANGE_SHAPE)`.
+- Broad-change scan no longer returns early; all components are processed and `diagnostics.candidates` / `rejectedRegions` are complete.
+- Sharpness Laplacian now samples every interior pixel rather than odd-only parity, including exact grid-line centers on canonical 4 px/mm coordinates.
+- `LocalRealInkPairTest` accepts all four result types and supports optional `ink-pairs/expect.txt` (`NoNewInk`/`OneDot`/`Ambiguous`/`Unreadable`) when an assertion is desired.
+- Added JVM tests for saturated paper, medium shadow, rejected shape + dot, complete broad diagnostics, `EXPOSURE_OUT_OF_RANGE`, `REGISTRATION_FAILED`, `ILLUMINATION_MISMATCH`, explicit `LOW_CONTRAST`, and outer-border `Outside` dot; added instrumentation outer-border dot test.
+
+---
+
 ## 5. Verification Log
 
 ### 5.1 Host Checks / Tests (Executed)
@@ -269,6 +311,39 @@ See [docs/rectification.md](rectification.md) for the full unit/validation/fixtu
     - Main APK `aapt2 dump permissions`: only `CAMERA` + AndroidX internal signature permission; `unzip -l` main APK: no fixture/PDF/test-key/assets. Test APK contains only `assets/fixtures/worksheet_200dpi.png`.
     - Both PDF hashes unchanged: worksheet `6f6ac3b9…f241c6`, test key `43161f92…122cdf`.
 
+13. **Phase 04 host JVM tests**
+    - Command: `./gradlew :app:testDebugUnitTest --no-daemon --console=plain`
+    - Outcome after review fixes: **BUILD SUCCESSFUL**; `InkDetectorJvmTest` 10 tests, plus existing 9 camera policy + 16 geometry + 5 canonical/homography = **40 JVM tests, 0 failures**.
+    - Initial JVM runs exposed calibration issues in the synthetic fixture setup: max mean gray `250` rejected a clean bright page (raised to `255`, contrast check still rejects flat white), and broad shadow skewed the global illumination fit; final estimator now uses RANSAC + inlier refinement with uniform-paper fallback.
+
+14. **Phase 04 build/lint (pre-instrumentation)**
+    - Command: `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --no-daemon --console=plain`
+    - Outcome: **BUILD SUCCESSFUL**; lint **0 errors, 10 warnings**; version `0.4.0-phase04` (`versionCode = 3`).
+
+15. **Phase 04 physical phone instrumentation**
+    - Device: `23122PCD1I` (`db67b538`), Android 16 / API 36.
+    - First attempt blocked by `INSTALL_FAILED_USER_RESTRICTED: Install canceled by user`; after user confirmed USB debugging/install permission and approved prompt, retried.
+    - Second run: `tests="23" failures="2" skipped="2"`; phone logcat exposed clean baseline contrast `12.25` and exposure-shifted later contrast `11.59` below default `12.0`, and broad shadow lowered raw-intensity profile correlation into `REGISTRATION_FAILED`. Fixed smallest justified: `minContrastStdDevGray` lowered to `5.0` and registration switched to high-frequency curvature grid profiles.
+    - Final phone run command: `ANDROID_SERIAL=db67b538 ./gradlew :app:connectedDebugAndroidTest --no-daemon --console=plain`
+    - Outcome: **BUILD SUCCESSFUL**; `tests="23" failures="0" errors="0" skipped="2"` on `23122PCD1I - 16`. Executed: existing OpenCV smoke, 11 rectifier tests, debug preview test, and 8 Phase 04 `InkDetectorTest` tests; skipped: optional `LocalRealFrameTest` + `LocalRealInkPairTest` (no local real images supplied).
+    - Phone logcat measurements:
+      - 2 mm dot at `(-1,4)`: centroid `(85.0, 68.5)` mm error `0.0 mm`, area `4.5625 mm²`; 3 mm: `(85.0102, 68.5)` error `0.0102 mm`; 4 mm: `(85.0, 68.5)` error `0.0 mm`.
+      - registration correlation `> 0.9999`; illumination gain `0.997–0.999`; blur result `Unreadable(BLURRY)` sharpness `0.468 < 0.75`; shadow result `Unreadable(BROAD_CHANGE)` captured region `1620.06 mm²` extent `40.25 × 40.25 mm`; shifted `(8,0)`/`(0,-7)` px returned `Unreadable(MISREGISTERED_FRAME)` with exact estimated shifts.
+
+16. **Phase 04 final build/lint/package checks**
+    - Command: `./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --no-daemon --console=plain`
+    - Outcome after review fixes: **BUILD SUCCESSFUL**; 40 JVM tests, 0 failures; lint **0 errors, 10 warnings**; APK `versionCode = 3`, `versionName = "0.4.0-phase04"`; permissions only `CAMERA` + AndroidX internal signature permission; main APK has no fixture/PDF/test-key/assets.
+
+17. **Phase 04 review-fix phone instrumentation**
+    - Command: `ANDROID_SERIAL=db67b538 ./gradlew :app:connectedDebugAndroidTest --no-daemon --console=plain`
+    - Outcome after fixes: **BUILD SUCCESSFUL**; `tests="24" failures="0" errors="0" skipped="2"` on `23122PCD1I - 16` (22 executed tests passed; 2 optional local-photo tests skipped). Executed 9 `InkDetectorTest` tests including outer-border `Outside` dot at `(21.8349, 68.5)` mm, not clamped to grid edge `x=25 mm`; full-pixel sharpness clean `7.0408`, blur `0.451`; broad shadow `Unreadable(BROAD_CHANGE)` area `1620.06 mm²` with complete diagnostics; medium-shadow/saturated-paper and all `UnreadableReason` paths covered in JVM tests.
+
+18. **Phase 04 real physical blank + one-dot photo pair**
+    - Real phone camera photos: printed blank Grid 01 worksheet (`IMG_20261218_101043.jpg`) and the same sheet with one hand-drawn black dot near `(-1,4)` (`IMG_20261218_101147.jpg`), pulled from phone and pushed outside Git to app-local `ink-pairs/`.
+    - Command: `ANDROID_SERIAL=db67b538 ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.cephaliclabs.graphtouch.vision.LocalRealInkPairTest --no-daemon --console=plain`
+    - Outcome: **BUILD SUCCESSFUL**; `tests="1" failures="0" errors="0" skipped="0"`; logcat result: `OneDot` at page `(84.9784, 68.4483)` mm, graph `(-1.0011, 4.0026)`, classification `OnIntersection(-1, 4)`, radial error `0.0560 mm`; candidate area `3.625 mm²`, equivalent diameter `2.148 mm`, bounding `2.0 × 2.25 mm`, aspect `1.125`, fill `0.806`, mean darkening `77.6`, mean normalized later `95.5`.
+    - An initially mis-supplied Test Key photograph was recognized and deleted unprocessed; the retaken worksheet pair above produced the result. Local app-storage and temp copies of the photos were deleted after the run; no real captures are in Git or APK.
+
 ### 5.2 Device Tests
 
 #### Emulator (Executed — API 30 x86_64 AVD)
@@ -290,18 +365,40 @@ See [docs/rectification.md](rectification.md) for the full unit/validation/fixtu
   - `connectedDebugAndroidTest` XML: `tests="11" failures="0" errors="0" skipped="1"`; all clean fixture errors and failure reasons recorded in Verification Log item 11.
   - Debug preview test verified separate bitmap overlay and unchanged canonical Mat bytes; optional local real-frame test skipped (no files pushed).
 
-#### Physical phone (Not Executed — Pending Hardware)
+#### Physical phone (Executed — Synthetic instrumentation; real images pending)
 
-- No physical phone attached. Real camera hardware, real phone image rectification, real worksheet/stand checks, TalkBack on device, and physical print calibration remain pending.
+- Device `23122PCD1I` (`db67b538`), Android 16 / API 36; latest APK built and synthetic phone instrumentation suite passed `tests="24" failures="0" errors="0" skipped="2"`.
+- Real physical blank-worksheet + one-dot photo pair passed `LocalRealInkPairTest` (`tests="1" failures="0" errors="0" skipped="0"`): `OneDot` at `(84.9784, 68.4483)` mm, graph `(-1.0011, 4.0026)`, classification `OnIntersection(-1,4)`, radial error `0.0560 mm`. Photos were supplied outside Git, loaded from app-local `ink-pairs/`, and local copies removed afterward.
+- App shell cold launch and home screen were previously verified on this phone; TalkBack on device and physical 100 mm print-bar calibration remain pending.
 
 ### 5.3 User Observations
 
-- No physical phone hands-on observations yet; emulator behavior was observed through adb/UI Automator only.
-- Pending physical worksheet check from Phase 00 still applies: print `GraphTouch-Worksheet.pdf` at 100% and measure the `100 mm` calibration bar.
+- Physical phone connected and authorized; app shell launched previously on the phone and phone instrumentation/full real-pair tests ran via `ANDROID_SERIAL=db67b538`.
+- Real printed worksheet blank + one-dot pair was supplied by the user and verified; a mis-supplied Test Key photo was deleted unprocessed and never used for detection.
+- Pending physical worksheet check from Phase 00 still applies: measure the printed `100 mm` calibration bar with a ruler and record the value.
 
 ---
 
 ## 6. Changed Files
+
+### Phase 04 (committed on branch `phase-04-ink-detection`)
+
+Created:
+- `app/src/main/java/com/cephaliclabs/graphtouch/vision/CanonicalGrayPage.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/vision/OpenCvCanonicalPage.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/vision/InkDetectionModels.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/vision/InkDetector.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/vision/InkDetectorJvmTest.kt`
+- `app/src/androidTest/java/com/cephaliclabs/graphtouch/vision/InkDetectorTest.kt`
+- `app/src/androidTest/java/com/cephaliclabs/graphtouch/vision/LocalPhotoFixtures.kt`
+- `app/src/androidTest/java/com/cephaliclabs/graphtouch/vision/LocalRealInkPairTest.kt`
+- `docs/ink-detection.md`
+
+Modified:
+- `app/src/androidTest/java/com/cephaliclabs/graphtouch/vision/LocalRealFrameTest.kt` — uses shared local photo loader with EXIF orientation
+- `app/build.gradle.kts` — `versionCode = 3`, `versionName = "0.4.0-phase04"`
+- `README.md` — Phase 04 summary, package layout, local real-pair notes
+- `docs/STATUS.md` — this file
 
 ### Phase 03 (committed on branch `phase-03-rectify-photograph`)
 
@@ -381,19 +478,18 @@ Preserved unmodified:
 
 ## 7. Remaining Blockers & Outstanding Physical Checks
 
-1. **Physical phone still pending**: emulator verified cold launch, permission flow/settings recovery, rotation, OpenCV tag-0 smoke test, and Phase 03 synthetic fixtures; real phone hardware, real camera images, TalkBack hardware check, and physical worksheet tests remain pending.
-2. **Real phone images not yet run**: optional `LocalRealFrameTest` path is implemented and skips when no PNGs are present; real photographs are needed to validate rectification beyond clean PDF-rendered synthetic fixtures.
-3. **Session-local toolchain**: JDK 21 and Android SDK 36 (plus emulator/API 30 image provisioned for this check) were set up outside the repository; a fresh machine needs JDK 17+ and Android SDK Platform 36 / Build-Tools 36.0.0 (or a deliberate update of the pinned versions).
-4. **Physical worksheet calibration**: print the worksheet at 100% and verify the 100 mm scale bar with a ruler before later camera acceptance tests.
-5. **Phase 05 camera/stand setup**: overhead stand geometry and lighting still to be confirmed before live camera acceptance.
+1. **Broader physical validation still pending**: one real blank + one-dot pair passed; multi-dot, lighting/shadow, paper movement, varied ink/pen, and live camera-frame stability still need validation with the live CameraX path in Phase 05.
+2. **TalkBack + physical print checks**: TalkBack hardware walkthrough and 100% print calibration (100 mm scale bar measurement) remain pending.
+3. **Session-local toolchain**: JDK 21 and Android SDK 36 are outside the repository; a fresh machine needs JDK 17+ and Android SDK Platform 36 / Build-Tools 36.0.0 (or deliberate version update).
+4. **Phase 05 camera/stand setup**: overhead stand geometry, lighting, and live camera frames must be validated when CameraX live capture is connected.
 
 ---
 
 ## 8. Next Step & Next Acceptance Test
 
-- **Next step**: Implement **Phase 04 — Prove physical ink detection** using canonical rectified page pairs: baseline/later registration and quality checks, lighting normalization, signed/saturating newly darkened pixel detection, connected components in physical units, border handling, configurable thresholds with units, and `NoNewInk` / `OneDot` / `Ambiguous` / `Unreadable` results with no target input.
-- **Next acceptance test (Phase 04 gate)**:
-  - Instrumentation tests for black 2–4 mm dots, blank pairs, existing marks, axes, edge points/between-cell marks, two simultaneous marks, exposure differences, shifted frames, three-frame sequence blank → (-1,4) → both (-1,4) and (-2,4), and duplicate identical frames producing no repeated events.
-  - Run JVM tests and emulator instrumentation tests; keep physical real-image path separate and report synthetic vs physical evidence.
-- **Phase 03 handoff**: Still-frame rectifier, canonical `840 × 1188` page, debug preview, fixtures, review fixes, and tests are complete. Host: 30 JVM tests pass; emulator: `tests="14" failures="0" errors="0" skipped="1"`; clean fixture max recovery error `≤ 0.175 mm` (target `≤ 2 mm`); missing/duplicate marker failures explicit; lint 0 errors.
-- **Physical phone gate still pending**: install `app-debug.apk` on an authorized phone, confirm hardware launch and permission/settings flow, capture real worksheet photographs for the optional local-only frame test, and check TalkBack on device. Existing APK SHA-256: `f4cb34077b11a8ad3bfa4b55cf91460cc019e4b431e834f2ad0526b9102cee30`.
+- **Next step**: Implement **Phase 05 — Connect the live camera**: bind rear CameraX Preview + ImageAnalysis to lifecycle with `KEEP_ONLY_LATEST`, dedicated analysis executor, exactly-once `ImageProxy` close in `finally`, Y-plane stride/crop/rotation handling with owned copies, resolution selection, shared overlay transform, and bounded frame work.
+- **Next acceptance test (Phase 05 gate)**:
+  - Pure testable session controller with timestamped observations: searching → stable page → clear baseline → ready → change/occlusion → clear candidate → accepted/uncertain → ready; freeze baseline during writing, update once after accepted mark, reject covered/unstable paper, suspend on tracking loss, ignore stale callbacks after reset/background/camera restart.
+  - Synthetic observation stream tests for duplicates, flicker, movement, occlusion, reset, stale callbacks; live blank → miss → correction sequence on the physical phone if possible.
+- **Phase 04 handoff**: `InkDetector` + canonical page conversions + review fixes + 10 JVM detector tests + 9 phone ink instrumentation tests + real physical blank/one-dot pair are complete. Host: **40 JVM tests** pass; physical phone (Android 16): synthetic suite `tests="24" failures="0" errors="0" skipped="2"`; real pair `LocalRealInkPairTest` passed (`OneDot` at `(84.9784, 68.4483)` mm, graph `(-1.0011, 4.0026)`, radial error `0.0560 mm`); lint 0 errors.
+- **Remaining before live camera acceptance**: measure the printed 100 mm scale bar, run TalkBack walkthrough, and validate multi-dot/shadow/lighting/live-frame behavior in Phase 05. Existing APK SHA-256: `9f4c43ba645435c29d8e9516d8bc065779f38821c9810eda2cda26ac62a28119`.
