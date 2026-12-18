@@ -44,8 +44,8 @@ registration/stability policy, and accessibility boundary for Phase 05.
 - Baseline capture requires `baselineStableFrames` (default 3) **consecutive** frames with
   reliable geometry, stable geometry, clear sharp image, no large foreground and no motion.
   Elapsed time alone never proves a clear page.
-- `PageReady` is emitted once when the baseline is captured; it is the future spoken-ready
-  event for Phase 06 and appears visibly as "Page ready. You can write one new dot."
+- `PageReady` is emitted once when the baseline is captured; it is spoken by the Phase 06
+  voice session and appears visibly as "Page ready. You can write one new dot."
 - While READY/writing, the baseline is frozen. New ink is evaluated only from clear,
   registering, stable frames (`LiveFrameAnalyzer` runs Phase 04 `InkDetector` against the
   frozen smoothed baseline).
@@ -66,16 +66,17 @@ registration/stability policy, and accessibility boundary for Phase 05.
 ### Accessibility / marker-occlusion policy (Option A)
 
 - **Strict four-marker validation is kept** for rectification/calibration (Grid 01 contract).
-  Blind students are never asked to visually check or find ArUco boxes; framing guidance will
-  be spoken in Phase 06, with a fixed overhead stand/jig recommended as the physical aid.
+  Blind students are never asked to visually check or find ArUco boxes; Phase 06 provides
+  spoken framing guidance (see [voice-guidance.md](voice-guidance.md)), with a fixed overhead
+  stand/jig recommended as the physical aid.
 - **One or two covered markers/hand/pen occlusion never force a reset**: rectification failure
   produces `geometryReliable = false`, which moves the controller to `TRACKING_LOST`,
   suspends scoring, freezes the baseline, and automatically reacquires when the full page is
   visible again. Only persistent baseline-registration failure on a clear visible page leads
   to `ResetRequired` / `NEEDS_RESET`.
-- Live status copy avoids instructing a blind user to look for boxes; Phase 06 will implement
+- Live status copy avoids instructing a blind user to look for boxes; Phase 06 implements
   the full local voice framing/correction cue set ("Centre the page", directional nudges,
-  "Move your hand clear of the page corners", repeat, priority safety cues).
+  "Clear your hand or centre the page", rotated-page request, repeat, priority safety cues).
 
 ## 3. Live Registration and Stability Preprocessing
 
@@ -95,18 +96,21 @@ registration/stability policy, and accessibility boundary for Phase 05.
 
 ## 4. Tests
 
-- `app/src/test/java/.../camera/LiveSessionControllerTest.kt` — 10 pure-JVM synthetic stream
+- `app/src/test/java/.../camera/LiveSessionControllerTest.kt` — 11 pure-JVM synthetic stream
   tests: baseline consecutive stability/elapsed-time trap; one-dot accept once/duplicates;
   flicker & inconsistent candidate rejection; occlusion/stationary hand/pen rejection;
   ambiguous/unreadable withholding; tracking loss/reacquire/reset required; hand covering
-  markers for 12 frames never forces reset; reset/camera restart generation stale callbacks;
-  manual Check now safety; stale out-of-order/duplicate frames.
+  markers for 12 frames never forces reset; rotated worksheet withheld until upright;
+  reset/camera restart generation stale callbacks; manual Check now safety; stale
+  out-of-order/duplicate frames.
+- `FramingGuidanceTest.kt` — 3 tests: upright/90/180/270 orientation & rotate cue, unknown
+  orientation/centre cue, conservative missing-row/column directional cues.
 - `LivePageRegistrationTest.kt` — 2 tests: whole-pixel alignment & out-of-range rejection,
   mispatterned registration failure.
 - `LiveFrameInspectionTest.kt` — 3 tests: quality/foreground inspection, frame motion
   fraction, smoothing suppresses subpixel-jitter false changes while preserving dots.
 - `YPlaneFrameTest.kt` — 2 tests: stride/crop copying and invalid stride/rotation rejection.
-- Total JVM suite: **57 tests** passing.
+- Live-camera JVM tests: 21. Full project JVM suite after Phase 06: **85 tests** passing.
 
 ## 5. Live Verification Status
 
@@ -116,7 +120,9 @@ registration/stability policy, and accessibility boundary for Phase 05.
   hand/marker occlusion forcing `NEEDS_RESET`, and subpixel rectification jitter causing false
   `MISREGISTERED_FRAME`/`BROAD_CHANGE`; bounded translation alignment + live smoothing +
   re-acquirable occlusion tracking are implemented.
-- **Voice/framing cues: Phase 06** (per project decision: Option A + full voice agent next).
+- **Voice/framing cues: implemented in Phase 06** (see [voice-guidance.md](voice-guidance.md));
+  device/live voice verification pending because the phone was not attached in the latest
+  host session.
 - **Outstanding live retest**: verify sequential blank → dot → second dot without manual reset
   and hand covering one/two markers auto-recovering on the physical phone after the latest
-  install; physical stand/jig and TalkBack checks remain pending.
+  install; physical stand/jig, offline voice discovery, and TalkBack checks remain pending.

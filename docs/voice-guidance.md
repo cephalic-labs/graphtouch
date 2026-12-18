@@ -1,0 +1,172 @@
+# Phase 06 — Voice Exercise and Framing Guidance
+
+This phase makes the live exercise usable by ear with local, offline Android TextToSpeech
+and TalkBack coordination. No network permission, backend, account, telemetry, remote
+inference, or runtime model download is used.
+
+## 1. Pure Voice and Exercise Components
+
+### `speech/SpokenText.kt`
+
+Natural English wording used for speech and visible text:
+
+- Careful numbers for grid coordinates: `zero`, `one`, `minus one`, `minus two, four`.
+- Singular/plural movement squares: `one square left`, `two squares right and one square up`.
+- One-decimal (or configurable) continuous coordinates: `minus one point five, four`.
+- Movement instructions (`Move one square left.`) and origin instructions (`From the origin,
+  move four squares up and two squares left.` for the default guided target `(-2, 4)`).
+
+### `exercise/ExerciseLogic.kt`
+
+Pure Kotlin exercise state and feedback consuming only accepted `ObservedDot` results from
+`LiveSessionController`; no raw frames, target from vision, pen/hand data, or ambiguous
+results enter exercise logic.
+
+- **Guided practice (`Start practice`)**: default target `GridIntersection(-2, 4)`. Target
+  can be moved with the **Target left/right/up/down** controls, clamped to Grid 01
+  `[-4, 4] x [-5, 5]`. Origin directions are spoken once per page/baseline session, then
+  only the target reminder is given on later page-ready events. At `(0, 0)` the guidance says
+  "The target is the origin." instead of an empty movement phrase.
+- **Check a point**: no target; reports the continuous or intersection reading without ever
+  saying "Correct".
+- **Incorrect intersection**: reports the actual intersection and, when directions are on,
+  a correction relative to that last actual mark, e.g.
+  `Your dot is at minus one, four. Move one square left.` The exercise remains active; the
+  student places another new dot without erasing the first.
+- **Correct intersection**: `<coordinate>. Correct.` and `targetReached = true`; the mode and
+  target stay visible.
+- **Between intersections / outside grid**: explicitly says it is not on a target (guided) or
+  reports the continuous position (free); never confirms a target hit.
+- **Movement directions toggle**: on/off for independent solving; off removes origin and
+  correction movement phrases while keeping target and position feedback.
+- **Restart/baseline reset**: clears accepted-mark progress and target-reached state, keeps
+  selected mode/target/directions setting, and sets origin directions to speak again after
+  the next baseline is ready.
+
+### `speech/SpeechOutput.kt`
+
+- `SpeechOutput` boundary with explicit `SpeechEngineStatus`:
+  `Initializing`, `Ready(voiceName)`, `Unavailable(reason)`, `OfflineVoiceMissing(reason)`,
+  each with a visible message and retry guidance.
+- `SpeechController` policy:
+  - Meaningful cues have priorities `SAFETY`, `READY`, `EXERCISE`; `ALIGNMENT` is lowest.
+  - Transitions with a `transitionKey` are spoken once; duplicates are suppressed.
+  - Every dispatch stops any utterance in progress before speaking, preventing overlapping
+    app cues.
+  - Alignment cues are throttled globally by `alignmentRepeatIntervalNanos` (default 4 s)
+    and held back for `alignmentGapAfterMeaningfulNanos` (default 1.5 s) after a meaningful
+    cue, so framing chatter cannot interrupt exercise feedback.
+  - **Repeat** replays the last meaningful (safety/ready/exercise) cue, not alignment chatter,
+    and is available even while paused.
+  - **Pause/resume** stops current speech and suppresses automatic cues while paused;
+    resuming restores automatic feedback (the UI replays the last meaningful cue when
+    available).
+  - If the offline voice is not ready, the decided cue is still visible and marked not spoken;
+    when the engine becomes ready it can be replayed.
+
+### `speech/ExerciseVoiceSession.kt`
+
+Pure coordinator between live session events, `ExerciseLogic`, and `SpeechController`:
+
+- Page ready, accepted dot, uncertain ink, tracking lost, reset required, baseline reset,
+  camera restart, Check now no ink / not safe, target adjust, directions toggle, Repeat,
+  Pause/Resume, and alignment/framing cues.
+- Uncertain results never confirm ink; tracking loss tells the student to clear their hand or
+  centre the page and explicitly states no reset is needed; reset required explains existing
+  dots become background; baseline/camera restart restarts exercise progress.
+
+## 2. Android TTS and TalkBack Integration
+
+### `speech/AndroidTextToSpeechOutput.kt`
+
+- Uses local Android `TextToSpeech` and declares the Android 11+ `<queries>` intent
+  `android.intent.action.TTS_SERVICE` in the manifest.
+- Queries installed voices and selects **only** English voices with
+  `Voice.isNetworkConnectionRequired == false`, preferring US English, higher quality, and
+  deterministic voice-name ordering.
+- Rejects/never falls back to a network-required voice; reports `OfflineVoiceMissing` if no
+  installed offline English voice exists or can be selected, and `Unavailable` for init or
+  speak errors.
+- Sets accessibility speech audio attributes and speech rate/pitch for clarity.
+- `retry()` safely shuts down the old engine and reinitializes with explicit status updates;
+  `shutdown()` stops and releases the engine on screen dispose.
+- The status callback is marshalled to the main thread; no network fallback or runtime asset
+  download exists.
+
+### `speech/AndroidAccessibleSpeechOutput.kt`
+
+- When TalkBack/touch exploration is active, cues are routed through Android
+  `announceForAccessibility` (via the screen callback); the local TTS adapter is not allowed
+  to speak simultaneously, avoiding overlapping app/TalkBack speech.
+- When touch exploration is off, cues use the offline English `TextToSpeech` adapter.
+- Live screen dynamic status/voice text does not use a duplicate Compose `liveRegion`, so
+  TalkBack does not double-announce the same cue.
+
+## 3. Voice Framing Guidance
+
+### `camera/FramingGuidance.kt`
+
+- Pure `PageOrientation` (`UPRIGHT`, `ROTATED_90_CW`, `ROTATED_180`, `ROTATED_270_CW`,
+  `UNKNOWN`) derived from decoded ArUco marker corner directions in upright camera
+  coordinates. Array order is ignored; duplicate IDs/parallel/inconsistent marker directions
+  yield `UNKNOWN`.
+- `FramingCue`:
+  - Rotated page: `Rotate the page upright before moving it.` Physical movement directions
+    are withheld until orientation is upright.
+  - Unknown orientation or no markers: `Centre the page under the camera.`
+  - Reliably upright page missing a clean left/right column or top/bottom row: conservative
+    single-direction cue such as `Move the page slightly right.` (only before a baseline is
+    active; ambiguous/diagonal missing sets still say `Centre the page under the camera.`).
+- The analyzer reports `framingCue`/`pageOrientation` in `LiveFrameStatus`; rectification
+  failures probe detected markers so orientation and framing cues remain available when
+  markers are missing/occluded.
+- **Option A remains in force**: strict four-marker rectification; no 3-marker fallback.
+  Hand/pen covering one or two markers is re-acquirable `TRACKING_LOST`, baseline stays
+  frozen, and rotated/unknown pages never start a baseline or accept dots.
+
+### `speech/AlignmentCuePolicy.kt`
+
+- Before baseline: framing cues and clarity cues (`blurry`, `motionDetected`,
+  `largeForeground`) may be spoken with alignment throttling.
+- After baseline: a missing-marker cue is not treated as a request to move the whole page;
+  the student hears `Part of the page is covered or out of view. Clear your hand or centre
+  the page so the whole sheet is visible. No reset is needed.`
+  Upright-orientation and clarity cues still speak. This prevents a hand covering a corner
+  marker from telling the student to move the sheet.
+
+### Physical stand/jig placement
+
+Because blind students cannot visually check corner tags or preview framing, the recommended
+setup is a fixed overhead rear-camera stand/jig that holds the phone above the A4 worksheet
+with the same orientation every session. Spoken left/right/up/down cues are in upright camera
+view coordinates; the stand should have a stable orientation reference for the student.
+
+## 4. Live Screen Controls (`ui/LiveCameraScreen.kt`)
+
+- Large high-contrast Compose Material 3 touch targets (56–64 dp minimum) and headings for
+  TalkBack navigation.
+- **Voice guidance** card shows the last spoken message visibly even when speech is
+  unavailable, plus current target/result and paused state.
+- Controls: **Repeat**, **Pause voice / Resume voice**, **Target left/right/up/down**,
+  **Movement directions: on/off**, **Check now**, **New sheet / Reset baseline** with
+  confirmation dialog, **Retry voice** when offline voice is missing/unavailable, and
+  **Back**.
+- Live events are wired to `ExerciseVoiceSession`; framing/clarity alignment cues are
+  throttled through `SpeechController`; `Shutdown` stops/releases TTS when leaving the screen.
+
+## 5. Verification Status
+
+- **Host JVM tests**: 85 total, 0 failures, including Phase 06 suites:
+  `SpokenTextTest` (3), `ExerciseLogicTest` (8), `SpeechControllerTest` (5),
+  `ExerciseVoiceSessionTest` (4), `AlignmentCuePolicyTest` (4), `FramingGuidanceTest` (3),
+  plus rotated-page regression in `LiveSessionControllerTest` (11).
+- **Host build/lint**: debug APK built (`versionCode=5`, `versionName=0.6.0-phase06`);
+  lint `0 errors, 10 warnings` (pinned dependency updates + pre-existing `mipmap-anydpi-v26`
+  notice); merged APK permissions contain only `CAMERA` plus AndroidX signature permission;
+  no `INTERNET`/`ACCESS_NETWORK_STATE`; no PDFs/test-key/assets packaged.
+- **Device/live voice verification**: not executed in this host session because the physical
+  phone (`db67b538`) was not attached when checked (`adb devices` reported no device).
+  Still required on a phone: offline English voice discovery/selection (and retry when no
+  offline voice), spoken phrasing/priority/throttle/repeat/pause/resume controls, TalkBack
+  routing without overlapping speech, rotated-page request, missing/covered marker cues, and
+  end-to-end guided/free dot feedback.

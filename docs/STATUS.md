@@ -1,7 +1,7 @@
 # GraphTouch Project Status
 
-**Current Phase**: Phase 05 — Connect the Live Camera (**Implementation + JVM synthetic streams complete; live phone retest + Phase 06 voice framing pending**)
-**Repository base**: branch `phase-05-live-camera` from `main` (`4b34f1c`) with Phase 05 changes committed; no pushes made
+**Current Phase**: Phase 06 — Make the Exercise Usable by Ear (**Implementation + host JVM tests/lint/APK build complete; device/live voice + physical retest pending**)
+**Repository base**: branch `phase-06-accessible-voice` from `phase-05-live-camera` (`63b384d`); no pushes made
 **Last updated**: 2026-12-18
 
 ---
@@ -29,13 +29,21 @@
   - Pure Kotlin `InkDetector.detectNewInk(baseline, later, config)` receives no target; checks quality and registration first; robust bright-pixel illumination normalization; signed/saturating newly-darkened mask; closing across grid lines; physical-unit component/darkness/shape filtering; continuous centroid with `Grid01` classification; results `NoNewInk` / `OneDot` / `Ambiguous` / `Unreadable`.
   - `Isolation`: detector input is only two canonical grayscale pages + config; no pen band, hand location, target, or test sequence.
   - 10 pure-JVM detector tests + full JVM suite pass; 24 phone instrumentation tests (22 executed + 2 optional local-photo skips) cover 2–4 mm dots, axes, edges, outer-border `Outside`, between-cell, blank/existing/identical/three-frame sequences, simultaneous marks, exposure differences, shifted misregistration, blur/broad-change/rejected-shape rejection; optional local real-photo pair test skips when absent.
-- [x] **Phase 05 — Connect the live camera** (implementation + synthetic observation streams complete; live camera binding verified on phone; final physical occlusion/sequential-dot retest + voice framing in Phase 06)
+- [x] **Phase 05 — Connect the live camera** (committed on `phase-05-live-camera`; implementation + synthetic observation streams complete; live camera binding verified on phone; final physical occlusion/sequential-dot retest pending)
   - Rear CameraX `Preview` + `ImageAnalysis` bound to lifecycle with `KEEP_ONLY_LATEST`, dedicated single-thread analysis executor, stride/crop/rotation-aware Y-plane copy, exactly-once `ImageProxy.close()` in `finally`, owned byte data before processing, shared CameraX `ViewPort`, 1280×960 resolution selection and debug dimension logging.
   - Pure-Kotlin `LiveSessionController` with states SEARCHING/STABILIZING/READY/CHANGE_OR_OCCLUSION/CLEAR_CANDIDATE/TRACKING_LOST/UNCERTAIN/NEEDS_RESET; baseline freezes, updates once after one stable accepted dot, manual Check now reruns all safety checks, explicit confirmed reset, generation-based stale callback rejection.
   - Accessibility decision Option A: strict four-marker rectification retained; blind students are not asked to visually verify boxes (fixed stand/jig + voice framing in Phase 06). Hand/pen covering one or two markers is re-acquirable `TRACKING_LOST` and never forces reset.
   - Live-only `LivePageRegistration` bounded translation reacquisition + `LivePageSmoothing` 3×3 binomial smoothing suppress subpixel rectification/focus false changes while preserving 2–4 mm dots.
   - 17 new JVM tests (10 session controller, 2 registration, 3 inspection/smoothing, 2 Y-plane copy) — total suite **57 JVM tests passing**.
-- [ ] **Phase 06 — Make the exercise usable by ear**
+- [x] **Phase 06 — Make the exercise usable by ear** (implementation + host JVM tests/lint/APK complete; phone/offline-voice/TalkBack verification pending because device was not attached)
+  - Pure `ExerciseLogic` (guided practice default `(-2,4)` + target ± controls + directions toggle; free Check a point; corrections relative last actual mark; wrong mark keeps exercise active; between/outside/ambiguous never confirm; origin directions spoken once).
+  - `SpokenText` natural English numbers, zero, signs, plurals, movement/origin instructions, one-decimal continuous coordinates; `SpeechController` priority/cancellation/transition-once/global alignment throttle/repeat/pause-resume/unavailable-visible policy; `ExerciseVoiceSession` event coordinator.
+  - `AndroidTextToSpeechOutput` selects only installed offline English voices (`isNetworkConnectionRequired == false`), reports `OfflineVoiceMissing`/`Unavailable`, supports explicit Retry, never falls back to network; manifest adds `<queries>` `TTS_SERVICE` and keeps no `INTERNET`/`ACCESS_NETWORK_STATE`.
+  - `AndroidAccessibleSpeechOutput` routes cues through TalkBack announcements when touch exploration is active and TTS otherwise; live status/voice text avoids duplicate `liveRegion` announcements.
+  - `FramingGuidance` + `AlignmentCuePolicy`: orientation from marker corners, rotated page asks upright before movement, unknown orientation says "Centre the page under the camera.", conservative missing-row/column directional cues only before baseline; after baseline covered markers say clear hand/centre page/no reset needed. Analyzer probes markers on rectification failure; rotated pages never start baseline or accept dots.
+  - `LiveCameraScreen`: visible spoken guidance text, Repeat, Pause/Resume voice, target left/right/up/down, movement directions on/off, Check now, New sheet/Reset baseline confirmation, Retry voice, Back; large high-contrast TalkBack-friendly controls.
+  - 28 new JVM tests (3 SpokenText, 8 ExerciseLogic, 5 SpeechController, 4 ExerciseVoiceSession, 4 AlignmentCuePolicy, 3 FramingGuidance, 1 rotated-page LiveSessionController regression); **85 JVM tests total, 0 failures**. Lint **0 errors, 10 warnings**.
+  - Device/live voice verification blocked: `adb devices` reported no attached device in this session. Physical phone checks pending (offline voice discovery/selection/retry, spoken controls/priority/throttle, TalkBack non-overlap, rotated/missing-marker framing, live guided/free dots).
 - [ ] **Phase 07 — Optional hand and pen assistance (only after core works)**
 - [ ] **Phase 08 — Two-phone acceptance test**
 - [ ] **Phase 09 — Fix regressions and freeze APK**
@@ -52,7 +60,7 @@
 | JDK used | Amazon Corretto `21.0.13.1` (`javac 21.0.13.1`) | Session-local, outside repository |
 | Android SDK used | Platform `36` (rev 2), Build-Tools `36.0.0`, Platform-Tools `37.0.3` | Session-local, outside repository; selected via `ANDROID_HOME`, no `local.properties` in repo |
 | Gradle | Checked-in wrapper uses Gradle `8.13` | Wrapper distribution cached locally from official distribution zip while `services.gradle.org` HEAD check was timing out |
-| Devices | Physical phone `23122PCD1I` (`db67b538`), Android 16 / API 36 attached/authorized; API 30 emulator image was being re-provisioned | Phone passed full synthetic instrumentation `tests="24" failures="0" errors="0" skipped="2"`; real image pair and TalkBack/print checks pending |
+| Devices | Physical phone `23122PCD1I` (`db67b538`), Android 16 / API 36 **not attached** during Phase 06 host session (`adb devices` empty); API 30 emulator image was abandoned | Phone previously passed full synthetic instrumentation `tests="24" failures="0" errors="0" skipped="2"`; Phase 06 voice/TalkBack live checks and physical retests pending |
 
 ### Pinned app dependencies (`gradle/libs.versions.toml`)
 
@@ -128,12 +136,12 @@ The smoke probe generates `DICT_4X4_50` tag `0` into a white quiet-zone canvas a
 - Verified APK permissions after merge: `android.permission.CAMERA` plus AndroidX's signature-level `com.cephaliclabs.graphtouch.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`. No `INTERNET`, no `ACCESS_NETWORK_STATE`.
 - APK scan found no PDFs, no `GraphTouch-Test-Key.pdf` data, and no `assets/` entries.
 
-### Built artifact (rebuilt after Phase 05)
+### Built artifact (rebuilt after Phase 06)
 
 - **APK path**: `app/build/outputs/apk/debug/app-debug.apk`
-- **Size**: `206,791,282` bytes
-- **SHA-256**: `35f78a202f5307120e33f665300cf88e0b580732304ff3dc5b23bc67f6d4eaaa`
-- **Version**: `versionCode = 4`, `versionName = "0.5.0-phase05"`
+- **Size**: `206,887,429` bytes
+- **SHA-256**: `7c43c468df3ed757addc55d2c1403649565d819cfec678619c4ef4cb7b753b46`
+- **Version**: `versionCode = 5`, `versionName = "0.6.0-phase06"`
 - **Signing**: debug-signed (APK Signature Scheme v2 verified), not a release evaluation APK
 - **AndroidTest APK**: `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`
 - **Permissions verified after rebuild**: only `android.permission.CAMERA` plus AndroidX signature-level `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`; no `INTERNET` or `ACCESS_NETWORK_STATE`; no PDFs/test-key/assets packaged.
@@ -299,6 +307,56 @@ specification.
 
 ---
 
+## 4.6 Phase 06 Implementation Summary — Voice Exercise and Framing
+
+See [docs/voice-guidance.md](voice-guidance.md) for full exercise/speech/framing/UI
+specification.
+
+### Production code
+
+- `speech/SpokenText.kt` — natural English numbers, zero, signs, singular/plural squares,
+  movement/origin phrases, one-decimal continuous coordinates.
+- `exercise/ExerciseMode.kt` — added `sessionLabel` ("Guided practice" / "Check a point").
+- `exercise/ExerciseLogic.kt` — pure guided/free exercise state/feedback with default target
+  `(-2,4)`, target adjust clamped to Grid 01, directions toggle, origin directions once,
+  correction relative last actual mark, never confirming between/outside/ambiguous.
+- `speech/SpeechOutput.kt` — `SpeechPriority`, `SpeechEngineStatus` visible states,
+  `SpeechOutput` boundary, `SpeechController` transition-once/cancellation/global alignment
+  throttle/Repeat/Pause/Resume/unavailable-visible policy.
+- `speech/ExerciseVoiceSession.kt` — pure event-to-exercise-to-speech coordinator for live
+  events, controls, framing cues, and restarts/resets.
+- `speech/AndroidTextToSpeechOutput.kt` — local Android TTS adapter selecting only installed
+  offline English voices (`!isNetworkConnectionRequired`), explicit unavailable/
+  offline-voice-missing status, main-thread status callbacks, safe retry/shutdown, no network
+  fallback.
+- `speech/AndroidAccessibleSpeechOutput.kt` — routes announcements through TalkBack when
+  touch exploration is active, otherwise local offline TTS; avoids overlapping speech.
+- `camera/FramingGuidance.kt` — pure orientation from decoded marker corners and conservative
+  `FramingCue` selection (rotated/upright/unknown/missing clean row/column).
+- `speech/AlignmentCuePolicy.kt` — pure alignment/clarity cue policy; before baseline gives
+  framing/clarity cues; after baseline covered markers say clear hand or centre page with no
+  reset needed instead of moving the page.
+- `camera/LiveFrameAnalyzer.kt` / `LiveFrameStatus.kt` / `LiveSessionModels.kt` /
+  `LiveSessionController.kt` — report framing cue/orientation, probe markers on rectification
+  failure, and require upright orientation before baseline capture or dot scoring.
+- `ui/LiveCameraScreen.kt` — integrated voice/exercise session and visible spoken text;
+  large controls for Repeat, Pause/Resume, target left/right/up/down, directions on/off,
+  Check now, New sheet/Reset baseline confirmation, Retry voice, Back; no duplicate live
+  region announcements.
+- `AndroidManifest.xml` — `<queries>` for `android.intent.action.TTS_SERVICE`; no network
+  permissions added.
+- Removed placeholder `speech/SpeechContract.kt`; version bumped to `0.6.0-phase06`
+  (`versionCode = 5`).
+
+### Tests
+
+- Pure JVM: `SpokenTextTest` 3, `ExerciseLogicTest` 8, `SpeechControllerTest` 5,
+  `ExerciseVoiceSessionTest` 4, `AlignmentCuePolicyTest` 4, `FramingGuidanceTest` 3, plus
+  rotated-page regression in `LiveSessionControllerTest` (11 total) — full suite **85 tests,
+  0 failures**.
+
+---
+
 ## 5. Verification Log
 
 ### 5.1 Host Checks / Tests (Executed)
@@ -415,6 +473,20 @@ specification.
     - Latest APK with all fixes installed on phone; final user retest for sequential dots without reset and one/two covered markers after Option A decision remains pending.
     - Decision with user: **Option A** — keep strict 4-marker validation, no 3-marker fallback; use fixed stand/jig + full local voice framing in Phase 06; hand/pen covering 1–2 markers must never trigger reset.
 
+22. **Phase 06 host JVM tests**
+    - Command: `JAVA_HOME=<session-jdk21> ANDROID_HOME=<session-android-sdk> ./gradlew :app:testDebugUnitTest --no-daemon --console=plain`
+    - Outcome: **BUILD SUCCESSFUL**; **85 JVM tests, 0 failures**: CameraAccessPolicy 9, FramingGuidance 3, LiveFrameInspection 3, LivePageRegistration 2, LiveSessionController 11, YPlaneFrame 2, ExerciseLogic 8, Grid01 16, AlignmentCuePolicy 4, ExerciseVoiceSession 4, SpeechController 5, SpokenText 3, CanonicalHomography 5, InkDetectorJvm 10.
+    - Test coverage includes natural spoken zero/signs/plurals/decimals, target-origin phrasing, guided wrong-mark correction relative last mark then correct mark, free-mode intersection/between/outside, directions suppression, target ± clamping/restart, priority/cancellation/transition-once, global alignment throttling, Repeat/Pause/Resume, unavailable offline voice visible-without-speaking, live event coordination/restart, rotated-page baseline/acceptance blocking, marker-occlusion/no-reset cues, and framing orientation/directional cues.
+
+23. **Phase 06 build/lint/package checks**
+    - Command: `JAVA_HOME=<session-jdk21> ANDROID_HOME=<session-android-sdk> ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --no-daemon --console=plain`
+    - Outcome: **BUILD SUCCESSFUL**; debug APK rebuilt `versionCode=5`, `versionName=0.6.0-phase06`, size `206,887,429` bytes, SHA-256 `7c43c468df3ed757addc55d2c1403649565d819cfec678619c4ef4cb7b753b46`; lint `0 errors, 10 warnings`.
+    - `aapt2 dump permissions`: only `CAMERA` + AndroidX internal signature permission; no `INTERNET`/`ACCESS_NETWORK_STATE`. `aapt2 dump badging`: version `0.6.0-phase06`, minSdk 26, target/compile 36. `unzip -l`: no PDF/test-key/assets. `apksigner verify`: APK Signature Scheme v2 verified. Worksheet/Test-Key PDF hashes unchanged.
+
+24. **Phase 06 device/live voice attempt (blocked)**
+    - Command: `ANDROID_SERIAL=db67b538 adb devices -l`
+    - Outcome: no devices attached (`adb: device 'db67b538' not found`). Physical phone was not available in this host session, so install/live voice/TalkBack/physical retest could not run. No device or user observation is claimed for Phase 06.
+
 ### 5.2 Device Tests
 
 #### Emulator (Executed — API 30 x86_64 AVD)
@@ -442,6 +514,7 @@ specification.
 - Real physical blank-worksheet + one-dot photo pair passed `LocalRealInkPairTest` (`tests="1" failures="0" errors="0" skipped="0"`): `OneDot` at `(84.9784, 68.4483)` mm, graph `(-1.0011, 4.0026)`, classification `OnIntersection(-1,4)`, radial error `0.0560 mm`. Photos were supplied outside Git, loaded from app-local `ink-pairs/`, and local copies removed afterward.
 - App shell cold launch and home screen were previously verified on this phone; TalkBack on device and physical 100 mm print-bar calibration remain pending.
 - **Phase 05 live camera**: rear preview `1440×1080`, analysis `1280×960`, Y-plane stride/rotation path verified with `PageReady`/`DotAccepted` logs; user also tested live drawing and reported occlusion-reset/multi-dot behavior; occlusion/NEEDS_RESET and subpixel jitter fixes built and installed; user chose Option A (strict 4-marker validation, voice framing in Phase 06, 1–2 covered markers never reset). Final live retest pending.
+- **Phase 06 voice/framing**: **not device-tested** — phone was not attached. All Phase 06 verification so far is host JVM/build/lint/packaging only. Pending on phone: offline English voice discovery/selection and unavailable/Retry UI, spoken exercise/priority/throttle/Repeat/Pause/Resume behavior, TalkBack routing without overlap, rotated/missing-marker framing cues, and live guided/free dot feedback.
 
 ### 5.3 User Observations
 
@@ -452,6 +525,38 @@ specification.
 ---
 
 ## 6. Changed Files
+
+### Phase 06 (branch `phase-06-accessible-voice`)
+
+Created:
+- `app/src/main/java/com/cephaliclabs/graphtouch/speech/SpokenText.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/speech/SpeechOutput.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/speech/AndroidTextToSpeechOutput.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/speech/AndroidAccessibleSpeechOutput.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/speech/ExerciseVoiceSession.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/speech/AlignmentCuePolicy.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/exercise/ExerciseLogic.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/FramingGuidance.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/speech/SpokenTextTest.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/speech/SpeechControllerTest.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/speech/ExerciseVoiceSessionTest.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/speech/AlignmentCuePolicyTest.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/exercise/ExerciseLogicTest.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/camera/FramingGuidanceTest.kt`
+- `docs/voice-guidance.md`
+
+Modified:
+- `app/src/main/java/com/cephaliclabs/graphtouch/ui/LiveCameraScreen.kt` — voice/exercise integration and controls
+- `app/src/main/java/com/cephaliclabs/graphtouch/exercise/ExerciseMode.kt` — session labels
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveFrameAnalyzer.kt` — framing cue/orientation reporting and marker probe on rectification failure
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveFrameStatus.kt` — framing cue/orientation fields
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveSessionModels.kt` — orientation in observations/clear predicates
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveSessionController.kt` — upright-orientation gating and reason
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveSessionControllerTest.kt` — rotated-page regression
+- `app/src/main/java/com/cephaliclabs/graphtouch/speech/SpeechContract.kt` — removed placeholder
+- `app/src/main/AndroidManifest.xml` — TTS service queries entry
+- `app/build.gradle.kts` — `versionCode = 5`, `versionName = "0.6.0-phase06"`
+- `README.md`, `docs/STATUS.md`, `docs/live-camera.md`
 
 ### Phase 05 (committed on branch `phase-05-live-camera`)
 

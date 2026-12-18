@@ -5,14 +5,17 @@ students checking physical ink dots plotted on a printed A4 graph worksheet. A r
 a stand looks down at the page, checks that the sheet is framed and clear, reads the newly
 added ink dot, and speaks feedback with local Android TextToSpeech.
 
-The current milestone is **Phase 05 — connect the live camera**. Phases 01–04 provide the
-offline shell, Grid 01 geometry, still-frame rectification, and target-free ink detection;
-Phase 05 binds rear CameraX Preview + ImageAnalysis, copies Y-plane frames safely, and adds
-the pure-Kotlin live session controller with stability/occlusion/registration safeguards,
-manual Check now, explicit baseline reset, and live-only jitter stabilization. The project
-contract and specifications live in [AGENTS.md](AGENTS.md), [docs/geometry.md](docs/geometry.md),
+The current milestone is **Phase 06 — make the exercise usable by ear**. Phases 01–04
+provide the offline shell, Grid 01 geometry, still-frame rectification, and target-free ink
+detection; Phase 05 binds rear CameraX Preview + ImageAnalysis, copies Y-plane frames safely,
+and adds the pure-Kotlin live session controller with stability/occlusion/registration
+safeguards, manual Check now, explicit baseline reset, and live-only jitter stabilization.
+Phase 06 adds pure exercise logic, natural English spoken wording, offline English local TTS
+with failure/retry and TalkBack coordination, full voice framing/correction guidance, visible
+spoken text, Repeat/Pause/Resume, target controls, and directions toggle. The project contract
+and specifications live in [AGENTS.md](AGENTS.md), [docs/geometry.md](docs/geometry.md),
 [docs/rectification.md](docs/rectification.md), [docs/ink-detection.md](docs/ink-detection.md),
-and [docs/live-camera.md](docs/live-camera.md).
+[docs/live-camera.md](docs/live-camera.md), and [docs/voice-guidance.md](docs/voice-guidance.md).
 
 ## What exists so far
 
@@ -62,11 +65,21 @@ and [docs/live-camera.md](docs/live-camera.md).
   baseline freezes during writing, updates once per accepted dot, and stale callbacks after
   reset/background/restart are ignored. Missing/covered markers (one or two ArUco boxes) are
   re-acquirable tracking loss, not a forced reset (Option A: strict four-marker validation
-  retained; voice framing in Phase 06).
+  retained; voice framing added in Phase 06).
+- Phase 06 voice/exercise agent: pure `ExerciseLogic` (guided practice default target
+  `(-2, 4)` with target ± controls and origin directions once; free Check a point mode;
+  corrections relative to the last actual mark; wrong marks keep the exercise active and
+  never confirm between/outside/ambiguous results), `SpokenText` natural numbers/plurals/zero/
+  signed coordinates, prioritized/throttled `SpeechController` with Repeat and Pause/Resume,
+  `AndroidTextToSpeechOutput` selecting only installed offline English voices with explicit
+  unavailability/retry and no network fallback, TalkBack announcement routing to avoid
+  overlapping speech, `FramingGuidance` rotation-aware spoken framing cues, visible spoken
+  text, and large high-contrast TalkBack-friendly live controls (Check now, New sheet with
+  confirmation, Retry voice). Hand covering one/two markers after baseline is treated as
+  occlusion (clear hand/centre page, no reset needed), not a request to move the sheet.
 - No `INTERNET` permission, no backend, no accounts, no analytics, no test-key packaging,
   and no real camera-capture packaging.
 
-Exercise logic and local speech feedback arrive in Phase 06; the app does not yet speak.
 Worksheet fixtures are rendered locally from the original worksheet only by
 `tools/render_fixtures.sh` and are packaged into the instrumentation test APK, never the main
 APK or test key.
@@ -102,6 +115,13 @@ Compile the instrumentation test APK (works without a device):
 
 ```bash
 ./gradlew :app:assembleDebugAndroidTest
+```
+
+Run the host JVM tests (geometry, camera policy/live session controller, framing guidance,
+ink detector, exercise logic, spoken wording, speech policy, voice session, alignment cues):
+
+```bash
+./gradlew :app:testDebugUnitTest
 ```
 
 Run the device instrumentation suite on a connected/authorized device or emulator (OpenCV
@@ -141,8 +161,8 @@ resolve from the official Google Maven and Maven Central repositories.
 app/src/main/java/com/cephaliclabs/graphtouch/
 ├── geometry/   Grid 01 models, conversions, marker lookup, and classification (pure Kotlin)
 ├── vision/     OpenCV rectification, canonical page, and pure-Kotlin ink detection
-├── camera/     Camera permission policy, Y-plane copy, live session controller, CameraX binding
-├── exercise/   Exercise mode definitions
-├── speech/     Speech package placeholder (local TTS adapter in Phase 06)
-└── ui/         Compose home screen and high-contrast theme
+├── camera/     Camera permission policy, Y-plane copy, live session controller, framing guidance, CameraX binding
+├── exercise/   Exercise modes and pure guided/free exercise logic
+├── speech/     Spoken wording, speech policy, exercise voice session, offline TTS and TalkBack routing
+└── ui/         Compose home/live screens and high-contrast theme
 ```
