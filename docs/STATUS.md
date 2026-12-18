@@ -1,8 +1,8 @@
 # GraphTouch Project Status
 
-**Current Phase**: Phase 07A — Protect the Working Checker and Measure Its Speed (**Host timing implementation, tests, build and lint complete; hardware timing gate pending because no authorized phone is attached**)
-**Repository base**: branch `phase-07a-protect-checker` created from `phase-06-accessible-voice` (`a655d87`). Local `main` is still at Phase 04 merge `4b34f1c` and does **not** contain Phase 05/06 integration; current Phase 06 work was preserved on the new branch rather than silently switching to older `main`. No pushes/merges performed.
-**Phase 07 contract**: [docs/phase07-contract.md](phase07-contract.md)
+**Current Phase**: Phase 07B — Debug Pen-Band Observation (**Host implementation, synthetic tests, build and lint complete; live natural-grip track/update-gap physical gate and 07A hardware timing gate pending because no authorized phone is attached**)
+**Repository base**: branch `phase-07b-pen-observation` created from `phase-07a-protect-checker` (`f6a7524`), which was based on `phase-06-accessible-voice` (`a655d87`). Local `main` is still at Phase 04 merge `4b34f1c` and does **not** contain Phase 05/06 integration; current Phase 06/07A work was preserved rather than switching to older `main`. No pushes/merges performed.
+**Phase 07 contract**: [docs/phase07-contract.md](phase07-contract.md) · [docs/pen-observation.md](pen-observation.md)
 **Last updated**: 2026-12-19
 
 ---
@@ -52,7 +52,16 @@
   - Isolated timing only; Phase 06 checker/ink engine behavior and thresholds unchanged. Known-good `0.6.6-phase06` APK preserved locally at `app/build/outputs/apk/known-good/GraphTouch-0.6.6-phase06.apk` (SHA-256 `0b251949d2ced15963110168839ec3b509c4ff7d76b7aebd0d2f163d52598329`).
   - **102 JVM tests pass**, including 3 new `LiveFrameTimingTest` tests for FPS/stage latency/gaps/event counts/window reset, incompatible camera-timestamp fallback, and nearest-rank p50/p95. Lint 0 errors/10 warnings/3 hints. New build: `0.7.0-phase07a`, `versionCode=12`, APK SHA-256 `7a956ae2f833c10bd3a6dab129b7c433dce2025bc17c2b72935872b4ff09b705`.
   - **Hardware gate pending**: `adb devices -l` reported no attached device at verification time; no physical FPS/p50/p95/gap/reset measurements or 30 s blank-page / `(-1,4) -> (-2,4)` rehearsal were collected. Do not infer FPS from sparse event logs. Phase 07B must not start until the hardware checker baseline gate is met or ownership explicitly accepts continuing with pending hardware evidence.
-- [ ] **Phase 07B–07F — Optional hand and pen assistance (start only after 07A hardware gate/decision)**
+- [x] **Phase 07B — See the pen while the hand is present** (host debug-only implementation + synthetic tests complete; no audible guidance; live natural-grip track/update-gap and physical setup gate pending because no phone attached)
+  - Owner instructions in `proceed` request started 07B after 07A host completion; 07A hardware timing gate remains pending and is recorded honestly (no phone measurements invented). Implementation is independent debug-only work behind a default-off flag; checker behavior is unchanged when off.
+  - `camera/ColorSampleFrame.kt`: bounded downsampled RGB copy from existing CameraX `YUV_420_888` planes before single `ImageProxy.close()` in `finally`; respects plane positions/strides/crop/rotation; max 320 samples longest dimension; no full-resolution conversion/extra binding; grayscale Y scoring input untouched.
+  - `camera/GreenBandDetector.kt`: configurable HSV saturated green segmentation, 8-connected components, tiny noise/large-object filtering, multiple plausible bands -> `AMBIGUOUS`; no finger/nib heuristic, reports band centroid only.
+  - `camera/PenObservation.kt` / `PenGeometryCache.kt` / `PenObservationEngine.kt`: target-free `PenObservation` states `MISSING`/`AMBIGUOUS`/`UNCALIBRATED`/`STALE`/`USABLE`; fresh four-tag geometry preferred; cached geometry allowed only during short partial obstruction with >=2 independent visible markers, <=2 mm landmark residual, age <=2 s, explicit age/uncertainty; invalidates on slip/orientation/generation/timestamp/age/reset/restart/zoom/lifecycle; motion consistency jump rejection; non-usable observations never reuse stale location.
+  - `LiveFrameAnalyzer.kt` / `LiveCameraSession.kt`: debug-only default-off pen path runs before ink-analysis early returns/hand veto, emits `onPenObservation` main-thread callback, resets/invalidates cache on reset/restart/zoom/close, adds pen timing to once-per-second debug timing summary.
+  - `ui/LiveCameraScreen.kt`: debug-build-only compact toggle/panel and preview `Canvas` ring overlay showing band image px/page mm, transform source, geometry age/uncertainty, reason and update rate; 1 s no-frame watchdog clears stale visible location. No pen guidance speech/tones.
+  - Tests: **118 JVM tests, 0 failures** (16 new: `ColorSampleFrameTest` 3, `GreenBandDetectorTest` 5, `PenObservationEngineTest` 7, timing pen aggregation 1); lint `0 errors, 10 warnings, 5 hints`; APK `0.7.1-phase07b` (`versionCode=13`), SHA-256 `11ac1d2276b48379a72ec27e41739cd2a2d0ee924e8f342edbc74bf862f566df`.
+  - **Physical gate pending**: no phone attached; natural-grip live track, update gaps, fluorescent-green physical setup, 100 mm scale bar, moving/stationary band, two green objects, disappearance/shadow/rotation/partial-marker-cover/page-slide tests and flag-on/off timing comparison remain unrun. No tip accuracy claimed; 07C not started.
+- [ ] **Phase 07C–07F — Pen nib measurement/feasibility/navigation/feedback (do not start automatically)**
 - [ ] **Phase 08 — Two-phone acceptance test**
 - [ ] **Phase 09 — Fix regressions and freeze APK**
 - [ ] **Phase 10 — Prepare the five submission links**
@@ -144,12 +153,12 @@ The smoke probe generates `DICT_4X4_50` tag `0` into a white quiet-zone canvas a
 - Verified APK permissions after merge: `android.permission.CAMERA` plus AndroidX's signature-level `com.cephaliclabs.graphtouch.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`. No `INTERNET`, no `ACCESS_NETWORK_STATE`.
 - APK scan found no PDFs, no `GraphTouch-Test-Key.pdf` data, and no `assets/` entries.
 
-### Built artifact (rebuilt after Phase 07A)
+### Built artifact (rebuilt after Phase 07B)
 
 - **APK path**: `app/build/outputs/apk/debug/app-debug.apk`
-- **Size**: `206,970,030` bytes
-- **SHA-256**: `7a956ae2f833c10bd3a6dab129b7c433dce2025bc17c2b72935872b4ff09b705`
-- **Version**: `versionCode = 12`, `versionName = "0.7.0-phase07a"`
+- **Size**: `206,827,851` bytes
+- **SHA-256**: `11ac1d2276b48379a72ec27e41739cd2a2d0ee924e8f342edbc74bf862f566df`
+- **Version**: `versionCode = 13`, `versionName = "0.7.1-phase07b"`
 - **Preserved known-good checker APK**: `app/build/outputs/apk/known-good/GraphTouch-0.6.6-phase06.apk`, size `206,762,311`, SHA-256 `0b251949d2ced15963110168839ec3b509c4ff7d76b7aebd0d2f163d52598329`
 - **Signing**: debug-signed (APK Signature Scheme v2 verified), not a release evaluation APK
 - **AndroidTest APK**: `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`
@@ -401,6 +410,33 @@ specification.
 
 ---
 
+## 4.8 Phase 07B Implementation Summary — Debug Pen-Band Observation
+
+See [docs/pen-observation.md](pen-observation.md) for full colour/geometry/overlay details.
+
+- Target-free debug-only pen-band path, default off; no audible cues/tones; scoring/ink
+  baseline/session controller untouched; flag off performs no colour copy.
+- `ColorSampleFrame.kt`: bounded downsampled RGB from YUV_420_888 respecting buffer
+  positions/strides/crop/rotations; owned copy before single `ImageProxy.close()` in
+  `finally`; longest dimension <=320 samples.
+- `GreenBandDetector.kt`: saturated green HSV component detection; single band usable,
+  multiple plausible bands ambiguous, tiny/large filtered; centroid is band position, not
+  nib/tip.
+- `PenObservation` + `PenGeometryCache` + `PenObservationEngine`: states and reasons,
+  fresh four-tag geometry, cached partial-obstruction geometry only with >=2 independent
+  markers matching within 2 mm and age <=2 s (age/uncertainty reported), slip/orientation/
+  generation/time/zoom/lifecycle invalidation, motion-consistency jump rejection, and no
+  stale location on missing/ambiguous/stale states.
+- Debug UI overlay/panel behind debuggable flag with enable/disable control, band px/page mm,
+  transform/age/uncertainty/reason/update rate, 1 s stale watchdog.
+- Timing log adds pen flag, penMs p50/p95, pen usable gaps and state counts once per second.
+- Host verification: **118 JVM tests, 0 failures**; lint 0 errors/10 warnings/5 hints; APK
+  `0.7.1-phase07b` hash `11ac1d2276b48379a72ec27e41739cd2a2d0ee924e8f342edbc74bf862f566df`.
+- **Physical gate pending**: no device attached; live natural-grip track/update gaps,
+  physical green-band setup and challenge trials not run. No tip accuracy or guidance claim.
+
+---
+
 ## 5. Verification Log
 
 ### 5.1 Host Checks / Tests (Executed)
@@ -575,6 +611,12 @@ specification.
     - Known-good preserved: `app/build/outputs/apk/known-good/GraphTouch-0.6.6-phase06.apk`, SHA-256 `0b251949d2ced15963110168839ec3b509c4ff7d76b7aebd0d2f163d52598329`.
     - Hardware attempt: `ANDROID_SERIAL=db67b538 adb devices -l` returned no attached device. **No actual analyzed FPS, p50/p95 processing, inter-result gap, camera timestamp delta or reset-count phone measurements were collected; hardware gate pending.** No physical rehearsal run; no speech observations claimed for 07A.
 
+32. **Phase 07B host tests/build/lint and pending physical gate**
+    - Branch: `phase-07b-pen-observation` from `phase-07a-protect-checker` (`f6a7524`).
+    - Command: `JAVA_HOME=/home/yaazh/.cache/opencode-toolchain/jdk21 ANDROID_HOME=/home/yaazh/.cache/opencode-toolchain/android-sdk ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --no-daemon --console=plain`
+    - Outcome: **BUILD SUCCESSFUL**; **118 JVM tests, 0 failures** (`ColorSampleFrameTest` 3, `GreenBandDetectorTest` 5, `PenObservationEngineTest` 7, `LiveFrameTimingTest` 4, existing 99); lint `0 errors, 10 warnings, 5 hints`; APK `versionCode=13`, `versionName=0.7.1-phase07b`, size `206,827,851`, SHA-256 `11ac1d2276b48379a72ec27e41739cd2a2d0ee924e8f342edbc74bf862f566df`; permissions only `CAMERA` + AndroidX internal signature permission; no PDFs/test-key/assets.
+    - Hardware: `adb devices -l` returned no attached device. No physical pen-band track, update-gap measurement, fluorescent band setup, marker-cover/slide trials or flag-on/off live timing comparison was run. No speech/tone guidance exists in 07B.
+
 ### 5.2 Device Tests
 
 #### Emulator (Executed — API 30 x86_64 AVD)
@@ -603,7 +645,8 @@ specification.
 - App shell cold launch and home screen were previously verified on this phone; TalkBack on device and physical 100 mm print-bar calibration remain pending.
 - **Phase 05 live camera**: rear preview `1440×1080`, analysis `1280×960`, Y-plane stride/rotation path verified with `PageReady`/`DotAccepted` logs; user also tested live drawing and reported occlusion-reset/multi-dot behavior; occlusion/NEEDS_RESET and subpixel jitter fixes built and installed; user chose Option A (strict 4-marker validation, voice framing in Phase 06, 1–2 covered markers never reset). Final live retest pending.
 - **Phase 06 voice/framing**: user tested live across `0.6.0`–`0.6.5`; `0.6.6-phase06` adds concise real-time speech with stale-guidance cancellation, compact redesigned UI, pinch-to-zoom, and shake-tolerant live rectification (`minInliersPerMarker=3`, geometry loss needs 2 frames). Installed and launched on `db67b538` on Dec 18; physical retest of layout, speech timing, zoom/pinch framing, and dot flow pending.
-- **Phase 07A**: no phone attached at verification (`adb devices -l` empty). Debug timing logs are implemented in `0.7.0-phase07a`; 30 s blank-page baseline, `(-1,4)` then `(-2,4)` correction rehearsal, brief 1–2 tag cover, >10 s cover/recovery, automatic recovery/no repeated speech/no false score/no silent rebaseline checks, and actual FPS/p50/p95/gap/reset timing collection remain pending. Phase 07B is not started.
+- **Phase 07A**: no phone attached at verification (`adb devices -l` empty). Debug timing logs are implemented in `0.7.0-phase07a`; 30 s blank-page baseline, `(-1,4)` then `(-2,4)` correction rehearsal, brief 1–2 tag cover, >10 s cover/recovery, automatic recovery/no repeated speech/no false score/no silent rebaseline checks, and actual FPS/p50/p95/gap/reset timing collection remain pending.
+- **Phase 07B**: host debug pen-band observation path implemented in `0.7.1-phase07b` with synthetic tests; no phone attached, so natural-grip live track/update-gap measurement, physical fluorescent-band setup, challenge cases (moving/stationary band, two green objects, disappearance, shadow, rotation, partial marker cover, page slide while covered), stale-position visual check and flag-on/off timing comparison remain pending. No audible guidance implemented or validated.
 
 ### 5.3 User Observations
 
@@ -614,6 +657,28 @@ specification.
 ---
 
 ## 6. Changed Files
+
+### Phase 07B (branch `phase-07b-pen-observation`)
+
+Created:
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/ColorSampleFrame.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/GreenBandDetector.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/PenObservation.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/PenGeometryCache.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/PenObservationEngine.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/camera/ColorSampleFrameTest.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/camera/GreenBandDetectorTest.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/camera/PenObservationEngineTest.kt`
+- `docs/pen-observation.md`
+
+Modified:
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveFrameAnalyzer.kt` — debug colour copy/pen observation before ink early returns, flag, reset/invalidate hooks, timing integration
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveCameraSession.kt` — pen observation callback, setPenTrackingEnabled, geometry invalidation on zoom/lifecycle
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveFrameTiming.kt` — pen timing/state/gap aggregation
+- `app/src/main/java/com/cephaliclabs/graphtouch/ui/LiveCameraScreen.kt` — debug-only toggle/panel/overlay, stale watchdog
+- `app/src/test/java/com/cephaliclabs/graphtouch/camera/LiveFrameTimingTest.kt` — pen aggregation test
+- `app/build.gradle.kts` — version `0.7.1-phase07b`, `versionCode = 13`
+- `docs/STATUS.md` — Phase 07B record and links
 
 ### Phase 07A (branch `phase-07a-protect-checker`)
 
@@ -795,8 +860,8 @@ Preserved unmodified:
 
 ## 8. Next Step & Next Acceptance Test
 
-- **Current handoff (Phase 07A)**:
-  - Branch `phase-07a-protect-checker`; host timing implementation + 3 synthetic timing tests + build/lint complete; **102 JVM tests pass**; APK `0.7.0-phase07a` (`versionCode=12`) SHA-256 `7a956ae2f833c10bd3a6dab129b7c433dce2025bc17c2b72935872b4ff09b705`.
+- **Current handoff (Phase 07B host scope)**:
+  - Branch `phase-07b-pen-observation` from `phase-07a-protect-checker`; host debug-only pen-band observation path implemented; **118 JVM tests pass**; lint 0 errors/10 warnings/5 hints; APK `0.7.1-phase07b` (`versionCode=13`) SHA-256 `11ac1d2276b48379a72ec27e41739cd2a2d0ee924e8f342edbc74bf862f566df`.
   - Known-good Phase 06 build preserved at `app/build/outputs/apk/known-good/GraphTouch-0.6.6-phase06.apk` SHA-256 `0b251949d2ced15963110168839ec3b509c4ff7d76b7aebd0d2f163d52598329`.
-  - **Hardware gate pending**: no authorized phone was attached (`adb devices -l` empty). Connect/unlock `23122PCD1I` (`db67b538`), install `0.7.0-phase07a` without uninstalling/clearing data, and collect the 30 s blank-page baseline plus wrong-dot `(-1,4) -> (-2,4)` rehearsal and 1–2 marker brief/long (>10 s) covers while collecting `GraphTouchCamera` once-per-second `timing ...` logs; verify automatic recovery, no repeated speech, no false score and no silent rebaseline.
-- **Next gate**: Phase 07A hardware baseline + known-good checker preservation before any Phase 07B colour/pen observation work. Phase 07B is **not started**; do not implement pen tracking until 07A gate/decision is recorded. Preserve existing checker with tracking off.
+  - **Hardware gates pending**: no authorized phone attached (`adb devices -l` empty). Connect/unlock `23122PCD1I` (`db67b538`), install `0.7.1-phase07b` without uninstalling/clearing data; collect 07A 30 s baseline/rehearsal/marker-cover timing logs and 07B natural-grip pen-band track/update-gap logs, flag-on vs flag-off timing, and physical challenge trials. Do not claim track/accuracy/tip performance before observing.
+- **Next gate**: Physical 07A checker baseline + 07B live natural-grip track/update-gap gate before Phase 07C. Phase 07C is **not started**. Keep pen tracking debug-only/default-off and preserve existing checker when tracking is off.
