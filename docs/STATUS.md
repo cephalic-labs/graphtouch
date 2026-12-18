@@ -1,8 +1,9 @@
 # GraphTouch Project Status
 
-**Current Phase**: Phase 06 — Make the Exercise Usable by Ear (**Implementation + host JVM tests/lint/APK build complete; device/live voice + physical retest pending**)
-**Repository base**: branch `phase-06-accessible-voice` from `phase-05-live-camera` (`63b384d`) with Phase 06 changes and live voice-stability fixes committed; no pushes made
-**Last updated**: 2026-12-18
+**Current Phase**: Phase 07A — Protect the Working Checker and Measure Its Speed (**Host timing implementation, tests, build and lint complete; hardware timing gate pending because no authorized phone is attached**)
+**Repository base**: branch `phase-07a-protect-checker` created from `phase-06-accessible-voice` (`a655d87`). Local `main` is still at Phase 04 merge `4b34f1c` and does **not** contain Phase 05/06 integration; current Phase 06 work was preserved on the new branch rather than silently switching to older `main`. No pushes/merges performed.
+**Phase 07 contract**: [docs/phase07-contract.md](phase07-contract.md)
+**Last updated**: 2026-12-19
 
 ---
 
@@ -44,7 +45,14 @@
   - `LiveCameraScreen`: visible spoken guidance text, Repeat, Pause/Resume voice, target left/right/up/down, movement directions on/off, Check now, New sheet/Reset baseline confirmation, Retry voice, Back; large high-contrast TalkBack-friendly controls.
   - 28 new JVM tests (3 SpokenText, 8 ExerciseLogic, 5 SpeechController, 4 ExerciseVoiceSession, 4 AlignmentCuePolicy, 3 FramingGuidance, 1 rotated-page LiveSessionController regression); **85 JVM tests total, 0 failures**. Lint **0 errors, 10 warnings**.
   - Device/live voice verification blocked during initial implementation because device was not attached; later phone log analysis after a user live test found repeated tracking-loss churn and speech interruption. Fixed in `0.6.1-phase06`: subpixel live alignment (`LivePageRegistration`) suppresses false post-dot `MISREGISTERED_FRAME`; controller debounces transient registration loss (2-frame confirmation, default 8-frame reset threshold) so it does not flap `TrackingLost`; alignment cues speak once per condition until cleared/changed and never interrupt active speech; Pause/Resume moved next to visible voice guidance; wrong-dot feedback now explicitly says to move relative to the mark, place a new dot on the target, and not erase. Device logcat from the user test is recorded below; final physical voice/TalkBack retest remains pending.
-- [ ] **Phase 07 — Optional hand and pen assistance (only after core works)**
+- [x] **Phase 07A — Protect the working checker and measure its speed** (host implementation + synthetic aggregator tests + build/lint complete; physical 30 s baseline/rehearsal and timing measurements pending because no phone was attached)
+  - Standing rules recorded in [docs/phase07-contract.md](phase07-contract.md): offline/privacy-only stack; ink detection never receives target/pen/hand; pen navigation target-free; guidance never emits DotAccepted or updates baseline; four-marker scoring/frozen baseline/one-mark-per-dot/10 s grace/TalkBack preserved; navigation opt-in/debug-only and gated; evidence separated and reported honestly.
+  - Debug-only `LiveFrameTimingAggregator` emits at most one numeric log per second: actual analyzed FPS from analyzed-frame timestamps, processing/entry-to-dispatch/dispatch p50/p95, marker detection/rectification/registration/ink detection p50/p95, inter-result gap p50/p95/max, camera timestamp compatibility counts and delta, camera-to-dispatch latency only when compatible, analyzer-entry latency separately, rectification/registration failure counts and Phase 06 event counts including `resetRequired`/`baselineReset`.
+  - `StillFrameRectifier.rectify` accepts an optional debug timing listener to split marker detection from other rectification stages; `LiveFrameAnalyzer` measures analyzer entry (elapsedRealtime clock), stages, and result dispatch; per-frame debug logging removed in favor of the once-per-second summary. Camera timestamps are checked before subtraction; incompatible timestamps report `cameraToDispatchMs=n/a` and analyzer-entry latency separately.
+  - Isolated timing only; Phase 06 checker/ink engine behavior and thresholds unchanged. Known-good `0.6.6-phase06` APK preserved locally at `app/build/outputs/apk/known-good/GraphTouch-0.6.6-phase06.apk` (SHA-256 `0b251949d2ced15963110168839ec3b509c4ff7d76b7aebd0d2f163d52598329`).
+  - **102 JVM tests pass**, including 3 new `LiveFrameTimingTest` tests for FPS/stage latency/gaps/event counts/window reset, incompatible camera-timestamp fallback, and nearest-rank p50/p95. Lint 0 errors/10 warnings/3 hints. New build: `0.7.0-phase07a`, `versionCode=12`, APK SHA-256 `7a956ae2f833c10bd3a6dab129b7c433dce2025bc17c2b72935872b4ff09b705`.
+  - **Hardware gate pending**: `adb devices -l` reported no attached device at verification time; no physical FPS/p50/p95/gap/reset measurements or 30 s blank-page / `(-1,4) -> (-2,4)` rehearsal were collected. Do not infer FPS from sparse event logs. Phase 07B must not start until the hardware checker baseline gate is met or ownership explicitly accepts continuing with pending hardware evidence.
+- [ ] **Phase 07B–07F — Optional hand and pen assistance (start only after 07A hardware gate/decision)**
 - [ ] **Phase 08 — Two-phone acceptance test**
 - [ ] **Phase 09 — Fix regressions and freeze APK**
 - [ ] **Phase 10 — Prepare the five submission links**
@@ -136,12 +144,13 @@ The smoke probe generates `DICT_4X4_50` tag `0` into a white quiet-zone canvas a
 - Verified APK permissions after merge: `android.permission.CAMERA` plus AndroidX's signature-level `com.cephaliclabs.graphtouch.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`. No `INTERNET`, no `ACCESS_NETWORK_STATE`.
 - APK scan found no PDFs, no `GraphTouch-Test-Key.pdf` data, and no `assets/` entries.
 
-### Built artifact (rebuilt after Phase 06)
+### Built artifact (rebuilt after Phase 07A)
 
 - **APK path**: `app/build/outputs/apk/debug/app-debug.apk`
-- **Size**: `206,762,311` bytes
-- **SHA-256**: `0b251949d2ced15963110168839ec3b509c4ff7d76b7aebd0d2f163d52598329`
-- **Version**: `versionCode = 11`, `versionName = "0.6.6-phase06"`
+- **Size**: `206,970,030` bytes
+- **SHA-256**: `7a956ae2f833c10bd3a6dab129b7c433dce2025bc17c2b72935872b4ff09b705`
+- **Version**: `versionCode = 12`, `versionName = "0.7.0-phase07a"`
+- **Preserved known-good checker APK**: `app/build/outputs/apk/known-good/GraphTouch-0.6.6-phase06.apk`, size `206,762,311`, SHA-256 `0b251949d2ced15963110168839ec3b509c4ff7d76b7aebd0d2f163d52598329`
 - **Signing**: debug-signed (APK Signature Scheme v2 verified), not a release evaluation APK
 - **AndroidTest APK**: `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`
 - **Permissions verified after rebuild**: only `android.permission.CAMERA` plus AndroidX signature-level `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`; no `INTERNET` or `ACCESS_NETWORK_STATE`; no PDFs/test-key/assets packaged.
@@ -357,6 +366,41 @@ specification.
 
 ---
 
+## 4.7 Phase 07A Implementation Summary — Timing & Checker Protection
+
+- Contract/standing rules: [docs/phase07-contract.md](phase07-contract.md).
+- `camera/LiveFrameTiming.kt` (new pure Kotlin):
+  - `LiveFrameTimingSample` captures monotonic entry, marker detection, rectification,
+    registration, ink detection, dispatch start/end, camera timestamp, and failure flags.
+  - `LiveFrameTimingAggregator` emits at most one summary per 1 s window: actual analyzed
+    FPS from analyzed-frame entry span, processing/entry-to-dispatch/dispatch p50/p95,
+    stage p50/p95 for marker detection/rectification/registration/ink detection, inter-result
+    gap p50/p95/max, camera timestamp compatibility counts, compatible camera delta and
+    camera-to-dispatch latency, analyzer-entry latency separately, rectification/registration
+    failure counts, and session event counts (`pageReady`, `dotAccepted`, `uncertain`,
+    `trackingLost`, `resetRequired`, `baselineReset`, `cameraRestarted`, check-now events).
+  - Quantiles use nearest-rank on the sorted window; tested explicitly.
+  - Camera timestamps are subtracted only when positive, not future, and within 5 s of
+    analyzer-entry elapsed-realtime; incompatible timestamps produce `cameraToDispatchMs=n/a`
+    while `entryToDispatchMs` remains reported.
+- `vision/RectificationModels.kt` / `StillFrameRectifier.kt`: optional debug timing listener
+  on `rectify(...)` reports total rectification and marker-detection durations without
+  altering rectification behavior or existing callers.
+- `camera/LiveFrameAnalyzer.kt`: debug-only timing around analyzer entry/copy,
+  marker detection (including failure probe), rectification, registration, ink
+  detection/preparation and result dispatch; emits once-per-second summary via
+  `GraphTouchCamera` log tag; removed sparse per-frame/event debug logs. Existing checker
+  controller, registration, smoothing, ink threshold and session behavior unchanged.
+- `app/src/test/.../camera/LiveFrameTimingTest.kt`: 3 tests — FPS/stage/gap/event aggregation
+  once-per-second and window reset, incompatible camera timestamps fallback to entry
+  latency, nearest-rank quantile method.
+- **No physical timing measurements yet**: phone `db67b538` was not attached
+  (`adb devices -l` empty), so the 30 s blank-page baseline, wrong-dot `(-1,4)` then
+  correction `(-2,4)` rehearsal, 1–2 tag brief cover and >10 s cover tests remain pending
+  hardware gates. Do not report synthetic aggregator results as phone performance.
+
+---
+
 ## 5. Verification Log
 
 ### 5.1 Host Checks / Tests (Executed)
@@ -524,6 +568,13 @@ specification.
       - Rewrote `LiveCameraScreen` compactly: spoken cue + target at top, Repeat/Pause, preview early with pinch overlay, compact Zoom out/in + `Zoom N.Nx · pinch preview` + Reset, concise status + compact last-dot line, compact target controls/actions, voice status card only shown when voice is not ready; removed verbose raw error/status paragraphs.
     - Outcome: **99 JVM tests, 0 failures** (`SpeechControllerTest` adds transient-stop regression; `LiveSessionControllerTest` adds single-shake geometry regression); lint 0 errors, 10 warnings, 3 hints; APK `versionCode=11`, `versionName=0.6.6-phase06`, size `206,762,311` bytes, SHA-256 `0b251949d2ced15963110168839ec3b509c4ff7d76b7aebd0d2f163d52598329`; installed and launched on `db67b538` with cleared logcat.
 
+31. **Phase 07A host tests/build/lint and hardware gate**
+    - Branch: `phase-07a-protect-checker` from `phase-06-accessible-voice` (`a655d87`). `main` remains at `4b34f1c` (Phase 04 merge) and is behind Phase 05/06; no switch/merge/reset/stash/push performed.
+    - Command: `JAVA_HOME=/home/yaazh/.cache/opencode-toolchain/jdk21 ANDROID_HOME=/home/yaazh/.cache/opencode-toolchain/android-sdk ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --no-daemon --console=plain`
+    - Outcome: **BUILD SUCCESSFUL**; **102 JVM tests, 0 failures** (including `LiveFrameTimingTest` 3); lint `0 errors, 10 warnings, 3 hints`; debug APK `versionCode=12`, `versionName=0.7.0-phase07a`, size `206,970,030`, SHA-256 `7a956ae2f833c10bd3a6dab129b7c433dce2025bc17c2b72935872b4ff09b705`; permissions only `CAMERA` + AndroidX internal signature permission; no PDFs/test-key/assets in main APK.
+    - Known-good preserved: `app/build/outputs/apk/known-good/GraphTouch-0.6.6-phase06.apk`, SHA-256 `0b251949d2ced15963110168839ec3b509c4ff7d76b7aebd0d2f163d52598329`.
+    - Hardware attempt: `ANDROID_SERIAL=db67b538 adb devices -l` returned no attached device. **No actual analyzed FPS, p50/p95 processing, inter-result gap, camera timestamp delta or reset-count phone measurements were collected; hardware gate pending.** No physical rehearsal run; no speech observations claimed for 07A.
+
 ### 5.2 Device Tests
 
 #### Emulator (Executed — API 30 x86_64 AVD)
@@ -551,7 +602,8 @@ specification.
 - Real physical blank-worksheet + one-dot photo pair passed `LocalRealInkPairTest` (`tests="1" failures="0" errors="0" skipped="0"`): `OneDot` at `(84.9784, 68.4483)` mm, graph `(-1.0011, 4.0026)`, classification `OnIntersection(-1,4)`, radial error `0.0560 mm`. Photos were supplied outside Git, loaded from app-local `ink-pairs/`, and local copies removed afterward.
 - App shell cold launch and home screen were previously verified on this phone; TalkBack on device and physical 100 mm print-bar calibration remain pending.
 - **Phase 05 live camera**: rear preview `1440×1080`, analysis `1280×960`, Y-plane stride/rotation path verified with `PageReady`/`DotAccepted` logs; user also tested live drawing and reported occlusion-reset/multi-dot behavior; occlusion/NEEDS_RESET and subpixel jitter fixes built and installed; user chose Option A (strict 4-marker validation, voice framing in Phase 06, 1–2 covered markers never reset). Final live retest pending.
-- **Phase 06 voice/framing**: user tested live across `0.6.0`–`0.6.5`; `0.6.6-phase06` adds concise real-time speech with stale-guidance cancellation, compact redesigned UI, pinch-to-zoom, and shake-tolerant live rectification (`minInliersPerMarker=3`, geometry loss needs 2 frames). Installed and launched on `db67b538` with cleared logs; physical retest of layout, speech timing, zoom/pinch framing, and dot flow pending.
+- **Phase 06 voice/framing**: user tested live across `0.6.0`–`0.6.5`; `0.6.6-phase06` adds concise real-time speech with stale-guidance cancellation, compact redesigned UI, pinch-to-zoom, and shake-tolerant live rectification (`minInliersPerMarker=3`, geometry loss needs 2 frames). Installed and launched on `db67b538` on Dec 18; physical retest of layout, speech timing, zoom/pinch framing, and dot flow pending.
+- **Phase 07A**: no phone attached at verification (`adb devices -l` empty). Debug timing logs are implemented in `0.7.0-phase07a`; 30 s blank-page baseline, `(-1,4)` then `(-2,4)` correction rehearsal, brief 1–2 tag cover, >10 s cover/recovery, automatic recovery/no repeated speech/no false score/no silent rebaseline checks, and actual FPS/p50/p95/gap/reset timing collection remain pending. Phase 07B is not started.
 
 ### 5.3 User Observations
 
@@ -562,6 +614,23 @@ specification.
 ---
 
 ## 6. Changed Files
+
+### Phase 07A (branch `phase-07a-protect-checker`)
+
+Created:
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveFrameTiming.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/camera/LiveFrameTimingTest.kt`
+- `docs/phase07-contract.md`
+
+Modified:
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveFrameAnalyzer.kt` — debug timing integration, once-per-second aggregated logs, removal of per-frame debug logs
+- `app/src/main/java/com/cephaliclabs/graphtouch/vision/RectificationModels.kt` — `RectificationTiming`
+- `app/src/main/java/com/cephaliclabs/graphtouch/vision/StillFrameRectifier.kt` — optional timing listener
+- `app/build.gradle.kts` — version `0.7.0-phase07a`, `versionCode = 12`
+- `docs/STATUS.md` — Phase 07A record and contract link
+
+Preserved locally outside Git (ignored build outputs):
+- `app/build/outputs/apk/known-good/GraphTouch-0.6.6-phase06.apk`
 
 ### Phase 06 (committed on branch `phase-06-accessible-voice`)
 
@@ -726,8 +795,8 @@ Preserved unmodified:
 
 ## 8. Next Step & Next Acceptance Test
 
-- **Next step**: Implement **Phase 06 — Make the exercise usable by ear**: pure Kotlin exercise logic consuming accepted observations, configurable Guided practice (default `(-2,4)`) and Check a point free mode, directions from origin then corrections relative to last actual mark, wrong mark updates baseline and keeps exercise active, suppress-directions option; `SpeechOutput` interface + local Android `TextToSpeech` adapter with offline English voice selection, initialization/error/retry/shutdown, no network fallback, natural spoken numbers/signed coordinates, cue priority/cancellation/throttling, Repeat/Pause-Resume/Check now/New sheet with confirmation, visible spoken content, TalkBack-friendly large high-contrast controls; **voice framing guidance** for page positioning including missing markers, “Centre the page under the camera”, directional cues only when orientation reliable, rotated-page request upright, hand covering markers/corners cue.
-- **Next acceptance test (Phase 06 gate)**:
-  - Pure Kotlin tests with fake speech and fake observation streams: incorrect point, correction, free mode, between-grid, interruption, unavailable offline voice, suppressed directions, spoken phrasing examples ("Your dot is at minus one, four. Move one square left." then "Minus two, four. Correct."), never confirm ambiguous.
-  - Real flow in airplane mode and TalkBack developer check on phone when possible; verify full live sequential blank → miss → correction with no reset for hand occlusion.
-- **Phase 05 handoff**: CameraX live path + pure live session controller + alignment/smoothing + Option A occlusion policy implemented; **57 JVM tests** pass; lint 0 errors; APK `0.5.0-phase05` SHA-256 `35f78a202f5307120e33f665300cf88e0b580732304ff3dc5b23bc67f6d4eaaa` installed on phone. Final physical retest and voice framing remain before full live gate sign-off.
+- **Current handoff (Phase 07A)**:
+  - Branch `phase-07a-protect-checker`; host timing implementation + 3 synthetic timing tests + build/lint complete; **102 JVM tests pass**; APK `0.7.0-phase07a` (`versionCode=12`) SHA-256 `7a956ae2f833c10bd3a6dab129b7c433dce2025bc17c2b72935872b4ff09b705`.
+  - Known-good Phase 06 build preserved at `app/build/outputs/apk/known-good/GraphTouch-0.6.6-phase06.apk` SHA-256 `0b251949d2ced15963110168839ec3b509c4ff7d76b7aebd0d2f163d52598329`.
+  - **Hardware gate pending**: no authorized phone was attached (`adb devices -l` empty). Connect/unlock `23122PCD1I` (`db67b538`), install `0.7.0-phase07a` without uninstalling/clearing data, and collect the 30 s blank-page baseline plus wrong-dot `(-1,4) -> (-2,4)` rehearsal and 1–2 marker brief/long (>10 s) covers while collecting `GraphTouchCamera` once-per-second `timing ...` logs; verify automatic recovery, no repeated speech, no false score and no silent rebaseline.
+- **Next gate**: Phase 07A hardware baseline + known-good checker preservation before any Phase 07B colour/pen observation work. Phase 07B is **not started**; do not implement pen tracking until 07A gate/decision is recorded. Preserve existing checker with tracking off.
