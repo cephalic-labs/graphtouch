@@ -1,5 +1,6 @@
 package com.cephaliclabs.graphtouch.camera
 
+import android.os.SystemClock
 import android.util.Log
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -49,6 +50,17 @@ class LiveFrameAnalyzer(
     @Volatile
     private var active: Boolean = true
     private var loggedFirstFrame = false
+    private val timingAggregator =
+        if (debugLogging) LiveFrameTimingAggregator() else null
+
+    private class FrameTimingState {
+        var markerDetectionNanos: Long = 0L
+        var rectificationNanos: Long = 0L
+        var registrationNanos: Long = 0L
+        var inkDetectionNanos: Long = 0L
+        var rectificationFailed: Boolean = false
+        var registrationFailed: Boolean = false
+    }
 
     override fun analyze(image: ImageProxy) {
         if (!active) {
@@ -56,6 +68,10 @@ class LiveFrameAnalyzer(
             return
         }
         val frameId = ++frameCounter
+        val entryElapsedNanos =
+            if (debugLogging) SystemClock.elapsedRealtimeNanos() else 0L
+        val cameraTimestampNanos = image.imageInfo.timestamp
+        val timing = if (debugLogging) FrameTimingState() else null
         val frame: OwnedGrayFrame? = try {
             val plane = image.planes.firstOrNull() ?: error("Image has no Y plane")
             val crop = image.cropRect
@@ -71,7 +87,7 @@ class LiveFrameAnalyzer(
             }
             YPlaneFrameCopier.copyYPlane(
                 frameId = frameId,
-                timestampNanos = image.imageInfo.timestamp,
+                timestampNanos = cameraTimestampNanos,
                 buffer = plane.buffer,
                 rowStride = plane.rowStride,
                 pixelStride = plane.pixelStride,
@@ -83,14 +99,19 @@ class LiveFrameAnalyzer(
             )
         } catch (error: Throwable) {
             if (active) {
-                onUpdate(
-                    controller.state,
-                    emptyList(),
-                    LiveFrameStatus(
+                timing?.rectificationFailed = true
+                dispatchResult(
+                    frameId = frameId,
+                    state = controller.state,
+                    events = emptyList(),
+                    status = LiveFrameStatus(
                         frameId = frameId,
                         rectificationFailure =
                             "Could not copy camera frame: ${error.message ?: error.javaClass.simpleName}",
                     ),
+                    entryElapsedNanos = entryElapsedNanos,
+                    cameraTimestampNanos = cameraTimestampNanos,
+                    timing = timing,
                 )
             }
             null
@@ -98,7 +119,7 @@ class LiveFrameAnalyzer(
             image.close()
         }
         if (frame != null && active) {
-            processFrame(frame)
+            processFrame(frame, entryElapsedNanos, cameraTimestampNanos, timing)
         }
     }
 
@@ -111,6 +132,7 @@ class LiveFrameAnalyzer(
         baselineSmoothedPage = null
         previousPage = null
         val events = controller.resetBaseline(reason)
+        timingAggregator?.recordEvents(events)
         return SessionUpdate(controller.state, events, null)
     }
 
@@ -119,6 +141,7 @@ class LiveFrameAnalyzer(
         baselineSmoothedPage = null
         previousPage = null
         val events = controller.onCameraRestart(reason)
+        timingAggregator?.recordEvents(events)
         return SessionUpdate(controller.state, events, null)
     }
 
@@ -129,18 +152,28 @@ class LiveFrameAnalyzer(
         previousPage = null
     }
 
-    private fun processFrame(frame: OwnedGrayFrame) {
+    private fun processFrame(
+        frame: OwnedGrayFrame,
+        entryElapsedNanos: Long,
+        cameraTimestampNanos: Long,
+        timing: FrameTimingState?,
+    ) {
         val generation = controller.generation
         val frameMat = try {
             ownedFrameToMat(frame)
         } catch (error: Throwable) {
-            onUpdate(
-                controller.state,
-                emptyList(),
-                LiveFrameStatus(
+            timing?.rectificationFailed = true
+            dispatchResult(
+                frameId = frame.frameId,
+                state = controller.state,
+                events = emptyList(),
+                status = LiveFrameStatus(
                     frameId = frame.frameId,
                     rectificationFailure = "Could not build frame Mat: ${error.message}",
                 ),
+                entryElapsedNanos = entryElapsedNanos,
+                cameraTimestampNanos = cameraTimestampNanos,
+                timing = timing,
             )
             return
         }
@@ -150,6 +183,14 @@ class LiveFrameAnalyzer(
                 input = frameMat,
                 rotationDegrees = frame.rotationDegrees,
                 config = rectificationConfig,
+                timingListener = if (timing != null) { rectTiming ->
+                    timing.markerDetectionNanos += rectTiming.markerDetectionNanos
+                    timing.rectificationNanos +=
+                        (rectTiming.totalNanos - rectTiming.markerDetectionNanos)
+                            .coerceAtLeast(0L)
+                } else {
+                    null
+                },
             )
         } catch (error: Throwable) {
             null
@@ -158,11 +199,16 @@ class LiveFrameAnalyzer(
         }
 
         if (rectification !is RectificationResult.Success) {
+            timing?.rectificationFailed = true
             val detail = when (rectification) {
                 is RectificationResult.Failure -> rectification.reason.detail
                 else -> "Rectification failed"
             }
+            val probeStartNanos = if (timing != null) System.nanoTime() else 0L
             val framingMarkers = probeFramingMarkers(frame)
+            if (timing != null) {
+                timing.markerDetectionNanos += System.nanoTime() - probeStartNanos
+            }
             val pageOrientation = FramingGuidance.orientationOf(framingMarkers)
             val framingCue = FramingGuidance.cueFor(framingMarkers)
                 ?: FramingCue.CornersNotClear
@@ -182,24 +228,20 @@ class LiveFrameAnalyzer(
                 detail = detail,
             )
             val events = controller.onObservation(observation)
-            if (debugLogging && (frame.frameId % 10 == 1L || events.isNotEmpty())) {
-                Log.d(
-                    TAG,
-                    "frame=${frame.frameId} state=${controller.state} " +
-                        "events=${events.map { it::class.simpleName }} " +
-                        "rectFail=$detail orient=$pageOrientation framingCue=$framingCue",
-                )
-            }
-            onUpdate(
-                controller.state,
-                events,
-                LiveFrameStatus(
+            dispatchResult(
+                frameId = frame.frameId,
+                state = controller.state,
+                events = events,
+                status = LiveFrameStatus(
                     frameId = frame.frameId,
                     rectificationFailure = detail,
                     inkSummary = "Not evaluated",
                     framingCue = framingCue,
                     pageOrientation = pageOrientation,
                 ),
+                entryElapsedNanos = entryElapsedNanos,
+                cameraTimestampNanos = cameraTimestampNanos,
+                timing = timing,
             )
             return
         }
@@ -235,11 +277,14 @@ class LiveFrameAnalyzer(
         var alignmentDescription = "none"
         val inkObservation: InkObservation
         var inkSummary = "Not evaluated"
-        var inkDetail = ""
         if (baseline == null) {
             inkObservation = InkObservation.NotEvaluated
         } else {
+            val registrationStartNanos = if (timing != null) System.nanoTime() else 0L
             val alignment = LivePageRegistration.align(baseline, canonicalPage, inspectionConfig)
+            if (timing != null) {
+                timing.registrationNanos += System.nanoTime() - registrationStartNanos
+            }
             alignmentDescription =
                 "shift=(${alignment.shiftXPx},${alignment.shiftYPx})" +
                     " subpixel=(${"%.2f".format(alignment.subpixelShiftXPx)}," +
@@ -248,12 +293,14 @@ class LiveFrameAnalyzer(
                     "${"%.3f".format(alignment.correlationY)})"
             if (!alignment.reliable || alignment.alignedPage == null) {
                 registrationReliable = false
+                timing?.registrationFailed = true
                 inkObservation = InkObservation.Unreadable(
                     reason = "Residual registration unreliable: $alignmentDescription",
                     registrationReliable = false,
                 )
                 inkSummary = "Registration failed"
             } else {
+                val inkStartNanos = if (timing != null) System.nanoTime() else 0L
                 val smoothedAligned = LivePageSmoothing.smooth(alignment.alignedPage)
                 val smoothedBaseline = baselineSmoothedPage
                     ?: LivePageSmoothing.smooth(baseline).also { baselineSmoothedPage = it }
@@ -262,6 +309,9 @@ class LiveFrameAnalyzer(
                     smoothedAligned,
                     inkConfig,
                 )
+                if (timing != null) {
+                    timing.inkDetectionNanos += System.nanoTime() - inkStartNanos
+                }
                 when (inkResult) {
                     is InkDetectionResult.NoNewInk -> {
                         inkObservation = InkObservation.NoNewInk
@@ -285,13 +335,15 @@ class LiveFrameAnalyzer(
                         val registrationFailure =
                             inkResult.reason == UnreadableReason.REGISTRATION_FAILED ||
                                 inkResult.reason == UnreadableReason.MISREGISTERED_FRAME
-                        if (registrationFailure) registrationReliable = false
+                        if (registrationFailure) {
+                            registrationReliable = false
+                            timing?.registrationFailed = true
+                        }
                         inkObservation = InkObservation.Unreadable(
                             reason = "${inkResult.reason}: ${inkResult.detail}",
                             registrationReliable = !registrationFailure,
                         )
                         inkSummary = "Unreadable ${inkResult.reason}"
-                        inkDetail = inkResult.detail
                     }
                 }
             }
@@ -333,22 +385,11 @@ class LiveFrameAnalyzer(
         }
         previousPage = canonicalPage
 
-        if (debugLogging && (frame.frameId % 10 == 1L || events.isNotEmpty())) {
-            Log.d(
-                TAG,
-                "frame=${frame.frameId} state=${controller.state} events=${events.map { it::class.simpleName }} " +
-                    "motion=${"%.4f".format(motionFraction)} fg=${"%.4f".format(inspection.foregroundFraction)} " +
-                    "sharp=${"%.3f".format(inspection.sharpnessLaplacianGray)} blurry=$blurry " +
-                    "largeFg=$largeForeground orient=$pageOrientation framingCue=$framingCue " +
-                    "align=$alignmentDescription ink=$inkSummary" +
-                    if (inkDetail.isBlank()) "" else " inkDetail=$inkDetail",
-            )
-        }
-
-        onUpdate(
-            controller.state,
-            events,
-            LiveFrameStatus(
+        dispatchResult(
+            frameId = frame.frameId,
+            state = controller.state,
+            events = events,
+            status = LiveFrameStatus(
                 frameId = frame.frameId,
                 rectificationFailure = null,
                 geometryStable = geometryStable,
@@ -362,7 +403,46 @@ class LiveFrameAnalyzer(
                 framingCue = framingCue,
                 pageOrientation = pageOrientation,
             ),
+            entryElapsedNanos = entryElapsedNanos,
+            cameraTimestampNanos = cameraTimestampNanos,
+            timing = timing,
         )
+    }
+
+    private fun dispatchResult(
+        frameId: Long,
+        state: LiveSessionState,
+        events: List<LiveSessionEvent>,
+        status: LiveFrameStatus,
+        entryElapsedNanos: Long,
+        cameraTimestampNanos: Long,
+        timing: FrameTimingState?,
+    ) {
+        val dispatchStartElapsedNanos =
+            if (debugLogging) SystemClock.elapsedRealtimeNanos() else 0L
+        onUpdate(state, events, status)
+        val aggregator = timingAggregator ?: return
+        if (timing == null) return
+        val dispatchEndElapsedNanos = SystemClock.elapsedRealtimeNanos()
+        aggregator.recordEvents(events)
+        val summary = aggregator.record(
+            LiveFrameTimingSample(
+                frameId = frameId,
+                cameraTimestampNanos = cameraTimestampNanos,
+                entryElapsedNanos = entryElapsedNanos,
+                markerDetectionNanos = timing.markerDetectionNanos,
+                rectificationNanos = timing.rectificationNanos,
+                registrationNanos = timing.registrationNanos,
+                inkDetectionNanos = timing.inkDetectionNanos,
+                dispatchStartElapsedNanos = dispatchStartElapsedNanos,
+                dispatchEndElapsedNanos = dispatchEndElapsedNanos,
+                rectificationFailed = timing.rectificationFailed,
+                registrationFailed = timing.registrationFailed,
+            ),
+        )
+        if (summary != null) {
+            Log.d(TAG, summary.toLogLine())
+        }
     }
 
     private fun probeFramingMarkers(frame: OwnedGrayFrame): List<DetectedMarker> {
