@@ -222,12 +222,15 @@ class LiveFrameAnalyzer(
         var alignmentDescription = "none"
         val inkObservation: InkObservation
         var inkSummary = "Not evaluated"
+        var inkDetail = ""
         if (baseline == null) {
             inkObservation = InkObservation.NotEvaluated
         } else {
             val alignment = LivePageRegistration.align(baseline, canonicalPage, inspectionConfig)
             alignmentDescription =
-                "shift=(${alignment.shiftXPx},${alignment.shiftYPx}) " +
+                "shift=(${alignment.shiftXPx},${alignment.shiftYPx})" +
+                    " subpixel=(${"%.2f".format(alignment.subpixelShiftXPx)}," +
+                    "${"%.2f".format(alignment.subpixelShiftYPx)}) " +
                     "corr=(${"%.3f".format(alignment.correlationX)}," +
                     "${"%.3f".format(alignment.correlationY)})"
             if (!alignment.reliable || alignment.alignedPage == null) {
@@ -275,6 +278,7 @@ class LiveFrameAnalyzer(
                             registrationReliable = !registrationFailure,
                         )
                         inkSummary = "Unreadable ${inkResult.reason}"
+                        inkDetail = inkResult.detail
                     }
                 }
             }
@@ -322,7 +326,8 @@ class LiveFrameAnalyzer(
                 "frame=${frame.frameId} state=${controller.state} events=${events.map { it::class.simpleName }} " +
                     "motion=${"%.4f".format(motionFraction)} fg=${"%.4f".format(inspection.foregroundFraction)} " +
                     "sharp=${"%.3f".format(inspection.sharpnessLaplacianGray)} blurry=$blurry " +
-                    "largeFg=$largeForeground align=$alignmentDescription ink=$inkSummary",
+                    "largeFg=$largeForeground align=$alignmentDescription ink=$inkSummary" +
+                    if (inkDetail.isBlank()) "" else " inkDetail=$inkDetail",
             )
         }
 

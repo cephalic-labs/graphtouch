@@ -196,6 +196,23 @@ class LiveSessionController(
             candidateDot = null
             trackingLostFrames++
             val wasTrackingLost = state == LiveSessionState.TRACKING_LOST
+            if (!wasTrackingLost &&
+                trackingLostFrames < config.registrationLostConfirmFrames
+            ) {
+                // Hold transient registration jitter silently instead of flapping into a
+                // spoken tracking-loss warning on a single noisy frame.
+                state = LiveSessionState.CHANGE_OR_OCCLUSION
+                if (manualCheck) {
+                    events.add(
+                        LiveSessionEvent.CheckNowNotSafe(
+                            observation.frameId,
+                            observation.timestampNanos,
+                            "Baseline registration is not reliable.",
+                        ),
+                    )
+                }
+                return
+            }
             state = LiveSessionState.TRACKING_LOST
             if (!wasTrackingLost) {
                 events.add(
@@ -239,6 +256,9 @@ class LiveSessionController(
         }
 
         trackingLostFrames = 0
+        if (state == LiveSessionState.TRACKING_LOST) {
+            state = LiveSessionState.CHANGE_OR_OCCLUSION
+        }
 
         if (!observation.clearForScoring) {
             candidateFrames = 0

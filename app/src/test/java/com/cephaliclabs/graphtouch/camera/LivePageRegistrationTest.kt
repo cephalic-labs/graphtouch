@@ -2,11 +2,17 @@ package com.cephaliclabs.graphtouch.camera
 
 import com.cephaliclabs.graphtouch.vision.CanonicalGrayPage
 import com.cephaliclabs.graphtouch.vision.CanonicalPage
+import com.cephaliclabs.graphtouch.vision.InkDetectionConfig
+import com.cephaliclabs.graphtouch.vision.InkDetectionResult
+import com.cephaliclabs.graphtouch.vision.InkDetector
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 class LivePageRegistrationTest {
     private val width = CanonicalPage.WIDTH_PX
@@ -30,6 +36,33 @@ class LivePageRegistrationTest {
         val tooFar = shiftPage(base, dx = 5, dy = 0)
         val failed = LivePageRegistration.align(base, tooFar, config)
         assertFalse(failed.reliable)
+    }
+
+    @Test
+    fun subpixelJitterAlignsWithoutFalseInkMisregistration() {
+        val base = gridPageForInk()
+        val shifted = shiftPageBilinear(base, dx = 0.35, dy = -0.45)
+        val result = LivePageRegistration.align(base, shifted, config)
+        assertTrue(result.reliable)
+        assertNotNull(result.alignedPage)
+        assertTrue(
+            "subpixel shift was (${result.subpixelShiftXPx}, ${result.subpixelShiftYPx})",
+            abs(result.subpixelShiftXPx - 0.35) < 0.2,
+        )
+        assertTrue(
+            "subpixel shift was (${result.subpixelShiftXPx}, ${result.subpixelShiftYPx})",
+            abs(result.subpixelShiftYPx + 0.45) < 0.2,
+        )
+
+        val inkResult = InkDetector.detectNewInk(
+            LivePageSmoothing.smooth(base),
+            LivePageSmoothing.smooth(result.alignedPage!!),
+            InkDetectionConfig(),
+        )
+        assertTrue(
+            "Expected registered clear page but got $inkResult",
+            inkResult is InkDetectionResult.NoNewInk,
+        )
     }
 
     @Test
@@ -68,6 +101,57 @@ class LivePageRegistrationTest {
                 val sx = x - dx
                 if (sx !in 0 until width) continue
                 output[y * width + x] = page.pixels[sy * width + sx]
+            }
+        }
+        return CanonicalGrayPage(output)
+    }
+
+    private fun gridPageForInk(): CanonicalGrayPage {
+        val pixels = ByteArray(width * height) { 0xFF.toByte() }
+        fun set(x: Int, y: Int, value: Int) {
+            if (x in 0 until width && y in 0 until height) {
+                pixels[y * width + x] = value.toByte()
+            }
+        }
+        for (x in 100..740 step 80) {
+            for (y in 194..994) {
+                set(x, y, 70)
+                set(x + 1, y, 70)
+            }
+        }
+        for (y in 194..994 step 80) {
+            for (x in 100..740) {
+                set(x, y, 70)
+                set(x, y + 1, 70)
+            }
+        }
+        return CanonicalGrayPage(pixels)
+    }
+
+    private fun shiftPageBilinear(
+        page: CanonicalGrayPage,
+        dx: Double,
+        dy: Double,
+    ): CanonicalGrayPage {
+        val output = ByteArray(width * height)
+        fun sample(x: Int, y: Int): Int =
+            if (x in 0 until width && y in 0 until height) {
+                page.pixels[y * width + x].toInt() and 0xFF
+            } else {
+                255
+            }
+        for (y in 0 until height) {
+            val sy = y - dy
+            val y0 = floor(sy).toInt()
+            val fy = sy - y0
+            for (x in 0 until width) {
+                val sx = x - dx
+                val x0 = floor(sx).toInt()
+                val fx = sx - x0
+                val top = sample(x0, y0) * (1.0 - fx) + sample(x0 + 1, y0) * fx
+                val bottom = sample(x0, y0 + 1) * (1.0 - fx) + sample(x0 + 1, y0 + 1) * fx
+                val value = top * (1.0 - fy) + bottom * fy
+                output[y * width + x] = value.roundToInt().coerceIn(0, 255).toByte()
             }
         }
         return CanonicalGrayPage(output)

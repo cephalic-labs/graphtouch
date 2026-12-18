@@ -373,6 +373,59 @@ class LiveSessionControllerTest {
     }
 
     @Test
+    fun transientRegistrationGlitchDoesNotEmitTrackingLostOrFlapVoice() {
+        val controller = LiveSessionController(
+            LiveSessionConfig(
+                baselineStableFrames = 3,
+                candidateStableFrames = 2,
+                candidatePositionToleranceMm = 2.0,
+                registrationLostConfirmFrames = 2,
+                maxTrackingLostFrames = 8,
+            ),
+        )
+        var frame = establishBaseline(controller)
+        repeat(4) {
+            assertTrue(
+                controller.onObservation(
+                    obs(frame++, controller.generation, registrationReliable = false),
+                ).isEmpty(),
+            )
+            assertEquals(LiveSessionState.CHANGE_OR_OCCLUSION, controller.state)
+            assertTrue(
+                controller.onObservation(
+                    obs(frame++, controller.generation, ink = InkObservation.NoNewInk),
+                ).isEmpty(),
+            )
+            assertEquals(LiveSessionState.READY, controller.state)
+        }
+
+        // Two consecutive failures confirm tracking loss once; persistent failures stay quiet
+        // until the explicit reset threshold.
+        assertTrue(
+            controller.onObservation(
+                obs(frame++, controller.generation, registrationReliable = false),
+            ).isEmpty(),
+        )
+        val confirmed = controller.onObservation(
+            obs(frame++, controller.generation, registrationReliable = false),
+        )
+        assertEquals(1, confirmed.size)
+        assertTrue(confirmed.single() is LiveSessionEvent.TrackingLost)
+        assertTrue(
+            controller.onObservation(
+                obs(frame++, controller.generation, registrationReliable = false),
+            ).isEmpty(),
+        )
+        assertEquals(LiveSessionState.TRACKING_LOST, controller.state)
+        assertTrue(
+            controller.onObservation(
+                obs(frame++, controller.generation, ink = InkObservation.NoNewInk),
+            ).isEmpty(),
+        )
+        assertEquals(LiveSessionState.READY, controller.state)
+    }
+
+    @Test
     fun handOccludingMarkersIsReacquirableAndNeverForcesReset() {
         val controller = controller()
         var frame = establishBaseline(controller)
