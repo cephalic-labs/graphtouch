@@ -6,17 +6,20 @@ import android.util.Log
 import android.util.Rational
 import android.util.Size
 import android.view.Surface
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.ViewPort
+import androidx.camera.core.ZoomState
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.Observer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -34,6 +37,8 @@ class LiveCameraSession(
     private val previewView: PreviewView,
     private val onUpdate: (LiveSessionState, List<LiveSessionEvent>, LiveFrameStatus?) -> Unit,
     private val onError: (String) -> Unit,
+    private val onZoomChanged: (ratio: Float, minRatio: Float, maxRatio: Float) -> Unit =
+        { _, _, _ -> },
 ) : AutoCloseable {
     private val mainExecutor = ContextCompat.getMainExecutor(context)
     private val analysisExecutor = Executors.newSingleThreadExecutor { runnable ->
@@ -51,6 +56,8 @@ class LiveCameraSession(
     }
 
     private var cameraProvider: ProcessCameraProvider? = null
+    private var camera: Camera? = null
+    private var zoomObserver: Observer<ZoomState>? = null
     private var previewUseCase: Preview? = null
     private var analysisUseCase: ImageAnalysis? = null
 
@@ -99,14 +106,25 @@ class LiveCameraSession(
                     .build()
 
                 provider.unbindAll()
-                provider.bindToLifecycle(
+                val boundCamera = provider.bindToLifecycle(
                     lifecycleOwner,
                     CameraSelector.DEFAULT_BACK_CAMERA,
                     group,
                 )
                 cameraProvider = provider
+                camera = boundCamera
                 previewUseCase = preview
                 analysisUseCase = analysis
+                val observer = Observer<ZoomState> { state ->
+                    if (!closed.get()) {
+                        onZoomChanged(state.zoomRatio, state.minZoomRatio, state.maxZoomRatio)
+                    }
+                }
+                zoomObserver?.let { old ->
+                    boundCamera.cameraInfo.zoomState.removeObserver(old)
+                }
+                zoomObserver = observer
+                boundCamera.cameraInfo.zoomState.observe(lifecycleOwner, observer)
                 if (debugLogging) {
                     Log.d(
                         TAG,
@@ -141,6 +159,32 @@ class LiveCameraSession(
         }
     }
 
+    fun zoomIn() {
+        val current = camera?.cameraInfo?.zoomState?.value ?: return
+        setZoomRatio(current.zoomRatio * ZOOM_STEP)
+    }
+
+    fun zoomOut() {
+        val current = camera?.cameraInfo?.zoomState?.value ?: return
+        setZoomRatio(current.zoomRatio / ZOOM_STEP)
+    }
+
+    fun resetZoom() {
+        setZoomRatio(1f)
+    }
+
+    private fun setZoomRatio(requestedRatio: Float) {
+        if (closed.get()) return
+        val activeCamera = camera ?: return
+        val state = activeCamera.cameraInfo.zoomState.value ?: return
+        val target = requestedRatio.coerceIn(state.minZoomRatio, state.maxZoomRatio)
+        try {
+            activeCamera.cameraControl.setZoomRatio(target)
+            onZoomChanged(target, state.minZoomRatio, state.maxZoomRatio)
+        } catch (_: Throwable) {
+        }
+    }
+
     fun onHostStopped(reason: String = "App backgrounded") {
         if (closed.get()) return
         analysisExecutor.execute {
@@ -155,6 +199,15 @@ class LiveCameraSession(
         if (!closed.compareAndSet(false, true)) return
         analyzer.close()
         val provider = cameraProvider
+        val activeCamera = camera
+        zoomObserver?.let { observer ->
+            try {
+                activeCamera?.cameraInfo?.zoomState?.removeObserver(observer)
+            } catch (_: Throwable) {
+            }
+        }
+        zoomObserver = null
+        camera = null
         val useCases = listOfNotNull(previewUseCase, analysisUseCase).toTypedArray()
         if (provider != null && useCases.isNotEmpty()) {
             provider.unbind(*useCases)
@@ -168,5 +221,6 @@ class LiveCameraSession(
 
     companion object {
         private const val TAG = "GraphTouchCamera"
+        private const val ZOOM_STEP = 1.3f
     }
 }

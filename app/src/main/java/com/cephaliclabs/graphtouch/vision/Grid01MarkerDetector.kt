@@ -17,9 +17,22 @@ internal object Grid01MarkerDetector {
         ownedMats: MutableList<Mat>,
     ): List<RawMarkerDetection> {
         val dictionary = Objdetect.getPredefinedDictionary(Objdetect.DICT_4X4_50)
+        val parameters = DetectorParameters().apply {
+            set_adaptiveThreshWinSizeMin(3)
+            set_adaptiveThreshWinSizeMax(53)
+            set_adaptiveThreshWinSizeStep(10)
+            set_adaptiveThreshConstant(7.0)
+            set_minMarkerPerimeterRate(0.02)
+            set_maxMarkerPerimeterRate(4.0)
+            set_polygonalApproxAccuracyRate(0.05)
+            set_cornerRefinementMethod(Objdetect.CORNER_REFINE_SUBPIX)
+            set_cornerRefinementWinSize(5)
+            set_cornerRefinementMaxIterations(30)
+            set_cornerRefinementMinAccuracy(0.01)
+        }
         val detector = ArucoDetector(
             dictionary,
-            DetectorParameters(),
+            parameters,
             RefineParameters(),
         )
 

@@ -30,7 +30,9 @@ import org.opencv.core.Mat
  * All methods run on the dedicated single-thread analysis executor owned by the session.
  */
 class LiveFrameAnalyzer(
-    private val rectificationConfig: RectificationConfig = RectificationConfig(),
+    private val rectificationConfig: RectificationConfig = RectificationConfig(
+        ransacReprojectionThresholdMm = 2.4,
+    ),
     private val inkConfig: InkDetectionConfig = InkDetectionConfig(),
     private val inspectionConfig: LiveFrameInspectionConfig = LiveFrameInspectionConfig(),
     private val sessionConfig: LiveSessionConfig = LiveSessionConfig(),
@@ -161,6 +163,7 @@ class LiveFrameAnalyzer(
             val framingMarkers = probeFramingMarkers(frame)
             val pageOrientation = FramingGuidance.orientationOf(framingMarkers)
             val framingCue = FramingGuidance.cueFor(framingMarkers)
+                ?: FramingCue.CornersNotClear
             previousPage = null
             val observation = SessionObservation(
                 frameId = frame.frameId,

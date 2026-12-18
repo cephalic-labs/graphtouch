@@ -37,11 +37,15 @@ class FramingGuidanceTest {
     }
 
     @Test
-    fun unknownOrientationSaysCentrePage() {
-        assertEquals(FramingCue.CentrePage, FramingGuidance.cueFor(emptyList()))
+    fun unknownOrPartialCornersAskToKeepPageInViewWithoutBlamingCentering() {
+        assertEquals(FramingCue.CornersNotClear, FramingGuidance.cueFor(emptyList()))
         val oneMarker = allMarkers().filter { it.id == 0 }
         assertEquals(PageOrientation.UPRIGHT, FramingGuidance.orientationOf(oneMarker))
-        assertEquals(FramingCue.CentrePage, FramingGuidance.cueFor(oneMarker))
+        assertEquals(FramingCue.CornersNotClear, FramingGuidance.cueFor(oneMarker))
+        assertTrue(
+            FramingCue.CornersNotClear.text.contains("all four page corners"),
+        )
+        assertTrue(!FramingCue.CornersNotClear.text.contains("Centre"))
     }
 
     @Test

@@ -14,9 +14,9 @@ class AlignmentCuePolicyTest {
     @Test
     fun beforeBaselineGivesFramingAndClarityCues() {
         assertEquals(
-            "Centre the page under the camera.",
+            FramingCue.CornersNotClear.text,
             AlignmentCuePolicy.cueText(
-                status = LiveFrameStatus(framingCue = FramingCue.CentrePage),
+                status = LiveFrameStatus(framingCue = FramingCue.CornersNotClear),
                 state = LiveSessionState.SEARCHING,
                 baselineActive = false,
             ),

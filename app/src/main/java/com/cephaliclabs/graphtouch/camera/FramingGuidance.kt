@@ -29,8 +29,10 @@ sealed interface FramingCue {
         override val text: String = "Rotate the page upright before moving it."
     }
 
-    data object CentrePage : FramingCue {
-        override val text: String = "Centre the page under the camera."
+    data object CornersNotClear : FramingCue {
+        override val text: String =
+            "I cannot clearly see all four page corners. Keep the whole page inside the camera " +
+                "view, hold steady, and adjust zoom if needed."
     }
 
     data class MovePage(val direction: PageMoveDirection) : FramingCue {
@@ -42,8 +44,9 @@ sealed interface FramingCue {
 /**
  * Pure voice-framing guidance from detected ArUco markers in upright camera coordinates.
  * A physical direction is only emitted when page orientation is reliably upright and a
- * clean missing row/column identifies a single movement direction; unknown orientation
- * says "Centre the page under the camera." and rotated sheets ask for upright orientation.
+ * clean missing row/column identifies a single movement direction. Unknown/partial marker
+ * sets ask the student to keep all four corners inside the view (without falsely claiming a
+ * centred page is not centred); rotated sheets ask for upright orientation.
  */
 object FramingGuidance {
     fun orientationOf(markers: List<DetectedMarker>): PageOrientation {
@@ -96,9 +99,9 @@ object FramingGuidance {
     }
 
     fun cueFor(markers: List<DetectedMarker>): FramingCue? {
-        if (markers.isEmpty()) return FramingCue.CentrePage
+        if (markers.isEmpty()) return FramingCue.CornersNotClear
         val orientation = orientationOf(markers)
-        if (orientation == PageOrientation.UNKNOWN) return FramingCue.CentrePage
+        if (orientation == PageOrientation.UNKNOWN) return FramingCue.CornersNotClear
         if (orientation != PageOrientation.UPRIGHT) return FramingCue.RotateUpright(orientation)
 
         val visibleIds = markers.map { it.id }.toSet()
@@ -118,7 +121,7 @@ object FramingGuidance {
         return if (directions.size == 1) {
             FramingCue.MovePage(directions.single())
         } else {
-            FramingCue.CentrePage
+            FramingCue.CornersNotClear
         }
     }
 

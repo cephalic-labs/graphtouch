@@ -79,6 +79,9 @@ fun LiveCameraScreen(
     var baselineActive by remember { mutableStateOf(false) }
     var waitingForHand by remember { mutableStateOf(false) }
     var checkNowPending by remember { mutableStateOf(false) }
+    var zoomRatio by remember { mutableStateOf(1f) }
+    var minZoomRatio by remember { mutableStateOf(1f) }
+    var maxZoomRatio by remember { mutableStateOf(8f) }
     val interactionGrace = remember { LiveInteractionGrace() }
 
     var speechStatus by remember {
@@ -208,10 +211,7 @@ fun LiveCameraScreen(
                                 lastEventText = "Tracking lost: ${event.reason}"
                                 if (!handActive && !visibilityActive) {
                                     val cue = status?.framingCue
-                                    val orientationCue = if (
-                                        cue is FramingCue.RotateUpright ||
-                                        cue is FramingCue.CentrePage
-                                    ) {
+                                    val orientationCue = if (cue is FramingCue.RotateUpright) {
                                         cue
                                     } else {
                                         null
@@ -338,6 +338,11 @@ fun LiveCameraScreen(
                 },
                 onError = { message ->
                     cameraError = message
+                },
+                onZoomChanged = { ratio, minRatio, maxRatio ->
+                    zoomRatio = ratio
+                    minZoomRatio = minRatio
+                    maxZoomRatio = maxRatio
                 },
             )
             sessionRef[0] = session
@@ -494,6 +499,74 @@ fun LiveCameraScreen(
                 ) {
                     Text(
                         text = if (isPaused) "Resume voice" else "Pause voice",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        sessionRef[0]?.zoomOut()
+                        voiceSession.onAlignmentClear()
+                    },
+                    enabled = openCvReady && cameraError == null &&
+                        zoomRatio > minZoomRatio + 0.01f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 56.dp),
+                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onBackground,
+                    ),
+                ) {
+                    Text(
+                        text = "Zoom out",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                }
+                Button(
+                    onClick = {
+                        sessionRef[0]?.zoomIn()
+                        voiceSession.onAlignmentClear()
+                    },
+                    enabled = openCvReady && cameraError == null &&
+                        zoomRatio < maxZoomRatio - 0.01f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 56.dp),
+                ) {
+                    Text(
+                        text = "Zoom in",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                }
+            }
+            Text(
+                text = "Camera zoom: ${"%.1f".format(zoomRatio)}x. " +
+                    "Keep all four page corners inside the view.",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            if (zoomRatio > minZoomRatio + 0.01f) {
+                OutlinedButton(
+                    onClick = {
+                        sessionRef[0]?.resetZoom()
+                        voiceSession.onAlignmentClear()
+                    },
+                    enabled = openCvReady && cameraError == null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp),
+                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onBackground,
+                    ),
+                ) {
+                    Text(
+                        text = "Reset zoom",
                         style = MaterialTheme.typography.titleLarge,
                     )
                 }

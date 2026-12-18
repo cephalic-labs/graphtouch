@@ -88,8 +88,9 @@ class ExerciseVoiceSession(
     fun onPageNotVisible(nowNanos: Long): SpeechSubmission =
         speech.submit(
             SpeechRequest(
-                text = "I cannot see the whole page. If your hand is clear, centre the page " +
-                    "under the camera and keep all four corners visible. No reset is needed.",
+                text = "I cannot see all four page corners clearly. If your hand is clear, keep " +
+                    "the whole page inside the camera view, hold steady, and adjust zoom if " +
+                    "needed. No reset is needed.",
                 priority = SpeechPriority.SAFETY,
                 nowNanos = nowNanos,
             ),
