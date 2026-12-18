@@ -169,7 +169,8 @@ class LiveSessionController(
             return
         }
 
-        if (!observation.geometryStable ||
+        if (!observation.orientationUpright ||
+            !observation.geometryStable ||
             observation.blurry ||
             observation.largeForeground ||
             observation.motionDetected
@@ -354,6 +355,7 @@ class LiveSessionController(
 
     private fun baselineProblem(observation: SessionObservation): String = when {
         !observation.geometryReliable -> observation.detail.ifBlank { "Page geometry is not reliable." }
+        !observation.orientationUpright -> "Rotate the page upright before physical directions."
         observation.blurry -> "Image is blurry or low quality."
         observation.largeForeground -> "Hand, pen, or large foreground is covering the page."
         observation.motionDetected -> "Page is moving. Hold steady."

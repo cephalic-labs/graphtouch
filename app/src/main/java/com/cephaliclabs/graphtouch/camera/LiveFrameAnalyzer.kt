@@ -3,8 +3,11 @@ package com.cephaliclabs.graphtouch.camera
 import android.util.Log
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
+import com.cephaliclabs.graphtouch.geometry.Grid01
 import com.cephaliclabs.graphtouch.geometry.PageMm
 import com.cephaliclabs.graphtouch.vision.CanonicalGrayPage
+import com.cephaliclabs.graphtouch.vision.DetectedMarker
+import com.cephaliclabs.graphtouch.vision.Grid01MarkerDetector
 import com.cephaliclabs.graphtouch.vision.InkDetectionConfig
 import com.cephaliclabs.graphtouch.vision.InkDetectionResult
 import com.cephaliclabs.graphtouch.vision.InkDetector
@@ -14,6 +17,7 @@ import com.cephaliclabs.graphtouch.vision.RectificationFailure
 import com.cephaliclabs.graphtouch.vision.RectificationResult
 import com.cephaliclabs.graphtouch.vision.StillFrameRectifier
 import com.cephaliclabs.graphtouch.vision.UnreadableReason
+import com.cephaliclabs.graphtouch.vision.UprightGrayscaleFrame
 import org.opencv.core.CvType
 import org.opencv.core.Mat
 
@@ -154,6 +158,9 @@ class LiveFrameAnalyzer(
                 is RectificationResult.Failure -> rectification.reason.detail
                 else -> "Rectification failed"
             }
+            val framingMarkers = probeFramingMarkers(frame)
+            val pageOrientation = FramingGuidance.orientationOf(framingMarkers)
+            val framingCue = FramingGuidance.cueFor(framingMarkers)
             previousPage = null
             val observation = SessionObservation(
                 frameId = frame.frameId,
@@ -165,6 +172,7 @@ class LiveFrameAnalyzer(
                 largeForeground = false,
                 motionDetected = false,
                 registrationReliable = true,
+                orientationUpright = pageOrientation == PageOrientation.UPRIGHT,
                 ink = InkObservation.NotEvaluated,
                 detail = detail,
             )
@@ -176,6 +184,8 @@ class LiveFrameAnalyzer(
                     frameId = frame.frameId,
                     rectificationFailure = detail,
                     inkSummary = "Not evaluated",
+                    framingCue = framingCue,
+                    pageOrientation = pageOrientation,
                 ),
             )
             return
@@ -186,6 +196,10 @@ class LiveFrameAnalyzer(
         } finally {
             rectification.release()
         }
+        val framingMarkers = rectification.detectedMarkers
+        val pageOrientation = FramingGuidance.orientationOf(framingMarkers)
+        val orientationUpright = pageOrientation == PageOrientation.UPRIGHT
+        val framingCue = FramingGuidance.cueFor(framingMarkers)
 
         val inspection = LiveFrameInspector.inspect(canonicalPage, inspectionConfig)
         val previous = previousPage
@@ -276,8 +290,10 @@ class LiveFrameAnalyzer(
             largeForeground = largeForeground,
             motionDetected = motionDetected,
             registrationReliable = registrationReliable,
+            orientationUpright = orientationUpright,
             ink = inkObservation,
             detail = buildString {
+                if (!orientationUpright) append("rotated-page ")
                 if (blurry) append("blurry/low-quality ")
                 if (largeForeground) append("large-foreground ")
                 if (motionDetected) append("motion=${"%.3f".format(motionFraction)} ")
@@ -324,8 +340,32 @@ class LiveFrameAnalyzer(
                 foregroundFraction = inspection.foregroundFraction,
                 sharpnessLaplacianGray = inspection.sharpnessLaplacianGray,
                 inkSummary = inkSummary,
+                framingCue = framingCue,
+                pageOrientation = pageOrientation,
             ),
         )
+    }
+
+    private fun probeFramingMarkers(frame: OwnedGrayFrame): List<DetectedMarker> {
+        val ownedMats = ArrayList<Mat>()
+        var inputMat: Mat? = null
+        var upright: Mat? = null
+        return try {
+            inputMat = ownedFrameToMat(frame)
+            upright = UprightGrayscaleFrame.convert(
+                input = inputMat,
+                rotationDegrees = frame.rotationDegrees,
+            )
+            val raw = Grid01MarkerDetector.detect(upright, ownedMats)
+            raw.filter { it.id in Grid01.MARKER_IDS }
+                .map { DetectedMarker(it.id, it.cornersImage) }
+        } catch (_: Throwable) {
+            emptyList()
+        } finally {
+            for (index in ownedMats.indices.reversed()) ownedMats[index].release()
+            upright?.release()
+            inputMat?.release()
+        }
     }
 
     private fun ownedFrameToMat(frame: OwnedGrayFrame): Mat {

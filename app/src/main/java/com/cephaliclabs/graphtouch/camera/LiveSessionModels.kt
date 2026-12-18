@@ -45,6 +45,7 @@ data class SessionObservation(
     val largeForeground: Boolean,
     val motionDetected: Boolean,
     val registrationReliable: Boolean = true,
+    val orientationUpright: Boolean = true,
     val ink: InkObservation = InkObservation.NotEvaluated,
     val detail: String = "",
 ) {
@@ -54,10 +55,16 @@ data class SessionObservation(
             !blurry &&
             !largeForeground &&
             !motionDetected &&
-            registrationReliable
+            registrationReliable &&
+            orientationUpright
 
     val clearForBaseline: Boolean
-        get() = geometryReliable && geometryStable && !blurry && !largeForeground && !motionDetected
+        get() = geometryReliable &&
+            geometryStable &&
+            !blurry &&
+            !largeForeground &&
+            !motionDetected &&
+            orientationUpright
 }
 
 data class LiveSessionConfig(

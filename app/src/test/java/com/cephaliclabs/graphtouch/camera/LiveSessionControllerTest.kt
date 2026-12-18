@@ -27,6 +27,7 @@ class LiveSessionControllerTest {
         largeForeground: Boolean = false,
         motionDetected: Boolean = false,
         registrationReliable: Boolean = true,
+        orientationUpright: Boolean = true,
         ink: InkObservation = InkObservation.NoNewInk,
         timestampNanos: Long = frameId * 1_000_000L,
         detail: String = "",
@@ -40,6 +41,7 @@ class LiveSessionControllerTest {
         largeForeground = largeForeground,
         motionDetected = motionDetected,
         registrationReliable = registrationReliable,
+        orientationUpright = orientationUpright,
         ink = ink,
         detail = detail,
     )
@@ -402,6 +404,73 @@ class LiveSessionControllerTest {
         )
         assertEquals(LiveSessionState.READY, controller.state)
 
+        assertTrue(
+            controller.onObservation(
+                obs(frame++, controller.generation, ink = InkObservation.OneDot(target)),
+            ).isEmpty(),
+        )
+        val accepted = controller.onObservation(
+            obs(frame++, controller.generation, ink = InkObservation.OneDot(target)),
+        )
+        assertEquals(1, accepted.size)
+        assertTrue(accepted.single() is LiveSessionEvent.DotAccepted)
+    }
+
+    @Test
+    fun rotatedWorksheetDoesNotStartBaselineOrAcceptDotsUntilUpright() {
+        val controller = controller()
+        var frame = 1L
+        for (i in 0 until 4) {
+            assertTrue(
+                controller.onObservation(
+                    obs(
+                        frame++,
+                        controller.generation,
+                        orientationUpright = false,
+                        ink = InkObservation.NotEvaluated,
+                    ),
+                ).isEmpty(),
+            )
+            assertEquals(LiveSessionState.SEARCHING, controller.state)
+        }
+        val ready = controller.onObservation(
+            obs(frame++, controller.generation, ink = InkObservation.NotEvaluated),
+        )
+        assertTrue(ready.isEmpty())
+        val readyEvents = controller.onObservation(
+            obs(frame++, controller.generation, ink = InkObservation.NotEvaluated),
+        )
+        assertTrue(ready.isEmpty())
+        val pageReady = controller.onObservation(
+            obs(frame++, controller.generation, ink = InkObservation.NotEvaluated),
+        )
+        assertEquals(1, pageReady.size)
+        assertTrue(pageReady.single() is LiveSessionEvent.PageReady)
+
+        val target = dot(-1.0, 4.0)
+        assertTrue(
+            controller.onObservation(
+                obs(
+                    frame++,
+                    controller.generation,
+                    orientationUpright = false,
+                    ink = InkObservation.OneDot(target),
+                ),
+            ).isEmpty(),
+        )
+        assertTrue(
+            controller.onObservation(
+                obs(
+                    frame++,
+                    controller.generation,
+                    orientationUpright = false,
+                    ink = InkObservation.OneDot(target),
+                ),
+            ).isEmpty(),
+        )
+        assertEquals(LiveSessionState.CHANGE_OR_OCCLUSION, controller.state)
+
+        // Once upright and stable clear, dot acceptance resumes against frozen baseline.
         assertTrue(
             controller.onObservation(
                 obs(frame++, controller.generation, ink = InkObservation.OneDot(target)),

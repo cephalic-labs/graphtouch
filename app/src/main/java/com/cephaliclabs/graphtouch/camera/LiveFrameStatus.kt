@@ -11,6 +11,8 @@ data class LiveFrameStatus(
     val foregroundFraction: Double = 0.0,
     val sharpnessLaplacianGray: Double = 0.0,
     val inkSummary: String = "",
+    val framingCue: FramingCue? = null,
+    val pageOrientation: PageOrientation = PageOrientation.UNKNOWN,
 )
 
 data class SessionUpdate(
