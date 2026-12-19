@@ -28,8 +28,8 @@ object AlignmentCuePolicy {
         }
         return when {
             status.largeForeground -> "Hand covering page."
-            status.motionDetected -> "Page moving. Hold steady."
-            status.blurry -> "Image blurry. Hold steady."
+            status.motionDetected -> if (baselineActive) null else "Page moving. Hold steady."
+            status.blurry -> if (baselineActive) null else "Image blurry. Hold steady."
             else -> null
         }
     }

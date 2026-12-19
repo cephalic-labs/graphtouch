@@ -14,17 +14,27 @@ object LivePageSmoothing {
         val height = CanonicalPage.HEIGHT_PX
         val source = page.pixels
         val output = ByteArray(width * height)
-
-        fun pixel(x: Int, y: Int): Int =
-            source[y.coerceIn(0, height - 1) * width + x.coerceIn(0, width - 1)].toInt() and 0xFF
-
+        val previousColumn = IntArray(width) { if (it > 0) it - 1 else 0 }
+        val nextColumn = IntArray(width) { if (it < width - 1) it + 1 else width - 1 }
         for (y in 0 until height) {
+            val previousRow = (if (y > 0) y - 1 else 0) * width
+            val currentRow = y * width
+            val nextRow = (if (y < height - 1) y + 1 else height - 1) * width
             for (x in 0 until width) {
-                val sum = 4 * pixel(x, y) +
-                    2 * (pixel(x - 1, y) + pixel(x + 1, y) + pixel(x, y - 1) + pixel(x, y + 1)) +
-                    pixel(x - 1, y - 1) + pixel(x + 1, y - 1) +
-                    pixel(x - 1, y + 1) + pixel(x + 1, y + 1)
-                output[y * width + x] = ((sum + 8) / 16).toByte()
+                val previousX = previousColumn[x]
+                val nextX = nextColumn[x]
+                val sum = 4 * (source[currentRow + x].toInt() and 0xFF) +
+                    2 * (
+                        (source[currentRow + previousX].toInt() and 0xFF) +
+                            (source[currentRow + nextX].toInt() and 0xFF) +
+                            (source[previousRow + x].toInt() and 0xFF) +
+                            (source[nextRow + x].toInt() and 0xFF)
+                        ) +
+                    (source[previousRow + previousX].toInt() and 0xFF) +
+                    (source[previousRow + nextX].toInt() and 0xFF) +
+                    (source[nextRow + previousX].toInt() and 0xFF) +
+                    (source[nextRow + nextX].toInt() and 0xFF)
+                output[currentRow + x] = ((sum + 8) / 16).toByte()
             }
         }
         return CanonicalGrayPage(output)

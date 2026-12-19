@@ -209,8 +209,11 @@ fun LiveCameraScreen(
                     val visibilityActive = baselineActive &&
                         !handActive &&
                         status?.rectificationFailure != null
+                    val clarityActive = baselineActive &&
+                        !handActive &&
+                        (status?.motionDetected == true || status?.blurry == true)
                     val unclearActive = baselineActive &&
-                        newState == LiveSessionState.UNCERTAIN
+                        (newState == LiveSessionState.UNCERTAIN || clarityActive)
 
                     // Stop stale guidance immediately as soon as the condition resolves.
                     if (handActive && !waitingForHand) {

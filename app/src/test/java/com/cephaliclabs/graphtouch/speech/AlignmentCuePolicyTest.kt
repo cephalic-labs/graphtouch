@@ -103,6 +103,32 @@ class AlignmentCuePolicyTest {
     }
 
     @Test
+    fun baselineActiveClarityChangesAreDeferredToWritingGraceNotImmediateCues() {
+        assertNull(
+            AlignmentCuePolicy.cueText(
+                status = LiveFrameStatus(motionDetected = true),
+                state = LiveSessionState.CHANGE_OR_OCCLUSION,
+                baselineActive = true,
+            ),
+        )
+        assertNull(
+            AlignmentCuePolicy.cueText(
+                status = LiveFrameStatus(blurry = true),
+                state = LiveSessionState.CHANGE_OR_OCCLUSION,
+                baselineActive = true,
+            ),
+        )
+        assertEquals(
+            "Page moving. Hold steady.",
+            AlignmentCuePolicy.cueText(
+                status = LiveFrameStatus(motionDetected = true),
+                state = LiveSessionState.CHANGE_OR_OCCLUSION,
+                baselineActive = false,
+            ),
+        )
+    }
+
+    @Test
     fun readyFullyFramedPageHasNoAlignmentCue() {
         assertNull(
             AlignmentCuePolicy.cueText(

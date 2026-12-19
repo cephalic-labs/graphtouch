@@ -75,32 +75,40 @@ object LiveFrameInspector {
         config: LiveFrameInspectionConfig,
     ): CanonicalFrameInspection {
         val roi = computeRoi(config)
+        val pixels = page.pixels
+        val width = CanonicalPage.WIDTH_PX
         var count = 0
-        var sum = 0.0
-        var sumSquares = 0.0
+        var sum = 0L
+        var sumSquares = 0L
         var foregroundPixels = 0
+        val foregroundThreshold = config.foregroundGrayThreshold
         for (y in roi.top until roi.bottom) {
+            val rowOffset = y * width
             for (x in roi.left until roi.right) {
-                val value = page.pixelAt(x, y).toDouble()
+                val value = pixels[rowOffset + x].toInt() and 0xFF
                 sum += value
                 sumSquares += value * value
-                if (value <= config.foregroundGrayThreshold) foregroundPixels++
+                if (value <= foregroundThreshold) foregroundPixels++
                 count++
             }
         }
-        val mean = sum / count
-        val variance = max(0.0, sumSquares / count - mean * mean)
+        val mean = sum.toDouble() / count
+        val variance = max(0.0, sumSquares.toDouble() / count - mean * mean)
         val stdDev = sqrt(variance)
 
-        var laplacianSum = 0.0
+        var laplacianSum = 0L
         var laplacianCount = 0
         for (y in roi.top + 1 until roi.bottom - 1) {
+            val rowOffset = y * width
+            val previousRow = rowOffset - width
+            val nextRow = rowOffset + width
             for (x in roi.left + 1 until roi.right - 1) {
-                val laplacian = 4 * page.pixelAt(x, y) -
-                    page.pixelAt(x - 1, y) -
-                    page.pixelAt(x + 1, y) -
-                    page.pixelAt(x, y - 1) -
-                    page.pixelAt(x, y + 1)
+                val center = pixels[rowOffset + x].toInt() and 0xFF
+                val laplacian = 4 * center -
+                    (pixels[rowOffset + x - 1].toInt() and 0xFF) -
+                    (pixels[rowOffset + x + 1].toInt() and 0xFF) -
+                    (pixels[previousRow + x].toInt() and 0xFF) -
+                    (pixels[nextRow + x].toInt() and 0xFF)
                 laplacianSum += abs(laplacian)
                 laplacianCount++
             }
@@ -108,7 +116,11 @@ object LiveFrameInspector {
         return CanonicalFrameInspection(
             meanGray = mean,
             stdDevGray = stdDev,
-            sharpnessLaplacianGray = if (laplacianCount > 0) laplacianSum / laplacianCount else 0.0,
+            sharpnessLaplacianGray = if (laplacianCount > 0) {
+                laplacianSum.toDouble() / laplacianCount
+            } else {
+                0.0
+            },
             foregroundFraction = foregroundPixels.toDouble() / count,
             sampledPixels = count,
         )
@@ -120,13 +132,20 @@ object LiveFrameInspector {
         config: LiveFrameInspectionConfig,
     ): Double {
         val roi = computeRoi(config)
+        val currentPixels = current.pixels
+        val previousPixels = previous.pixels
+        val width = CanonicalPage.WIDTH_PX
+        val threshold = config.motionPixelDeltaGray
         var changed = 0
         var total = 0
         var y = roi.top
         while (y < roi.bottom) {
+            val rowOffset = y * width
             var x = roi.left
             while (x < roi.right) {
-                if (abs(current.pixelAt(x, y) - previous.pixelAt(x, y)) >= config.motionPixelDeltaGray) {
+                val currentValue = currentPixels[rowOffset + x].toInt() and 0xFF
+                val previousValue = previousPixels[rowOffset + x].toInt() and 0xFF
+                if (abs(currentValue - previousValue) >= threshold) {
                     changed++
                 }
                 total++

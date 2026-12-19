@@ -40,16 +40,28 @@ object YPlaneFrameCopier {
 
         val output = ByteArray(cropWidth * cropHeight)
         val capacity = buffer.limit()
-        for (row in 0 until cropHeight) {
-            val sourceRow = cropTop + row
-            val rowBase = sourceRow * rowStride
-            val outBase = row * cropWidth
-            for (col in 0 until cropWidth) {
-                val sourceIndex = rowBase + (cropLeft + col) * pixelStride
-                require(sourceIndex < capacity) {
-                    "Y-plane index $sourceIndex outside buffer capacity $capacity"
+        val lastSourceRow = cropTop + cropHeight - 1
+        val lastSourceColumn = cropLeft + cropWidth - 1
+        val maxSourceIndex = lastSourceRow * rowStride + lastSourceColumn * pixelStride
+        require(maxSourceIndex < capacity) {
+            "Y-plane index $maxSourceIndex outside buffer capacity $capacity"
+        }
+        if (pixelStride == 1) {
+            val duplicate = buffer.duplicate()
+            for (row in 0 until cropHeight) {
+                val rowBase = (cropTop + row) * rowStride + cropLeft
+                duplicate.position(rowBase)
+                duplicate.get(output, row * cropWidth, cropWidth)
+            }
+        } else {
+            for (row in 0 until cropHeight) {
+                val sourceRow = cropTop + row
+                val rowBase = sourceRow * rowStride
+                val outBase = row * cropWidth
+                for (col in 0 until cropWidth) {
+                    val sourceIndex = rowBase + (cropLeft + col) * pixelStride
+                    output[outBase + col] = buffer.get(sourceIndex)
                 }
-                output[outBase + col] = buffer.get(sourceIndex)
             }
         }
         return OwnedGrayFrame(

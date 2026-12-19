@@ -668,8 +668,9 @@ class LiveFrameAnalyzer(
     private fun ownedFrameToMat(frame: OwnedGrayFrame): Mat {
         val mat = Mat(frame.height, frame.width, CvType.CV_8UC1)
         try {
-            for (row in 0 until frame.height) {
-                mat.put(row, 0, frame.pixels, row * frame.width, frame.width)
+            val written = mat.put(0, 0, frame.pixels)
+            require(written == frame.pixels.size) {
+                "Expected to write ${frame.pixels.size} frame bytes, got $written"
             }
             return mat
         } catch (error: Throwable) {
