@@ -153,12 +153,12 @@ The smoke probe generates `DICT_4X4_50` tag `0` into a white quiet-zone canvas a
 - Verified APK permissions after merge: `android.permission.CAMERA` plus AndroidX's signature-level `com.cephaliclabs.graphtouch.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`. No `INTERNET`, no `ACCESS_NETWORK_STATE`.
 - APK scan found no PDFs, no `GraphTouch-Test-Key.pdf` data, and no `assets/` entries.
 
-### Built artifact (rebuilt after Phase 07B)
+### Built artifact (rebuilt after Phase 07B performance/speech fix)
 
 - **APK path**: `app/build/outputs/apk/debug/app-debug.apk`
-- **Size**: `206,827,851` bytes
-- **SHA-256**: `11ac1d2276b48379a72ec27e41739cd2a2d0ee924e8f342edbc74bf862f566df`
-- **Version**: `versionCode = 13`, `versionName = "0.7.1-phase07b"`
+- **Size**: `206,844,235` bytes
+- **SHA-256**: `b9c8d710eaa9e01d1c549ed25b97df426accc9806403ea0148bdf6dca3a496e3`
+- **Version**: `versionCode = 14`, `versionName = "0.7.2-phase07b"`
 - **Preserved known-good checker APK**: `app/build/outputs/apk/known-good/GraphTouch-0.6.6-phase06.apk`, size `206,762,311`, SHA-256 `0b251949d2ced15963110168839ec3b509c4ff7d76b7aebd0d2f163d52598329`
 - **Signing**: debug-signed (APK Signature Scheme v2 verified), not a release evaluation APK
 - **AndroidTest APK**: `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`
@@ -611,6 +611,13 @@ See [docs/pen-observation.md](pen-observation.md) for full colour/geometry/overl
     - Known-good preserved: `app/build/outputs/apk/known-good/GraphTouch-0.6.6-phase06.apk`, SHA-256 `0b251949d2ced15963110168839ec3b509c4ff7d76b7aebd0d2f163d52598329`.
     - Hardware attempt: `ANDROID_SERIAL=db67b538 adb devices -l` returned no attached device. **No actual analyzed FPS, p50/p95 processing, inter-result gap, camera timestamp delta or reset-count phone measurements were collected; hardware gate pending.** No physical rehearsal run; no speech observations claimed for 07A.
 
+33. **`0.7.2-phase07b` live performance and false "page moving/can't see dot" fix**
+    - User tested `0.7.1-phase07b` live on `db67b538` with phone on a stand; reported frequent "can't see the dot" and "page moving" while mounted.
+    - Actual phone timing log measurements before fix (`GraphTouchCamera`): scoring frames took **~1.40–1.70 s/frame** (`processingMs` p50/p95 1,448/1,468 ms samples; regMs ~490–560 ms; inkMs ~745–880 ms; markerMs ~30–60 ms; penMs ~10 ms with debug tracking on), baseline actual analyzed rate **~0.6 fps** during scoring; rectification-failure frames ~140–180 ms. This is why motion/uncertainty flipped across 1.5 s gaps and speech repeated.
+    - Optimized while preserving checker semantics/results: direct pixel-array access in `LivePageSmoothing`, `LiveFrameInspection`, `LivePageRegistration`, `InkDetector`; 2-pixel profile sampling for registration/ink registration; reusable correlation workspace and fast interior bilinear/integer shifts in `LivePageRegistration`; primitive arrays in illumination fit; early `NoNewInk` return when darkness mask is empty; linear-time sliding-window morphological closing; bulk `Mat` get/put in `OpenCvCanonicalPage` and frame Mat copy; bulk Y-plane copy for `pixelStride==1`.
+    - False-speech fix: after baseline, `motionDetected`/`blurry` no longer trigger immediate "Page moving/Image blurry" cues; they route through the existing writing/clarity grace so transient pen/hand movement stays quiet and a sustained issue gets one neutral unclear prompt after 10 s. Existing 10 s hand grace, phone-mounted stability and scoring withheld gates unchanged.
+    - Host: **119 JVM tests, 0 failures** (includes new alignment-clarity test; all existing ink/registration/observation tests pass unchanged); lint 0 errors/10 warnings/5 hints; APK `versionCode=14`, `versionName=0.7.2-phase07b`, size `206,844,235`, SHA-256 `b9c8d710eaa9e01d1c549ed25b97df426accc9806403ea0148bdf6dca3a496e3`; installed and launched on `db67b538` with cleared logs. Post-fix actual phone timing measurement and live voice retest pending user test.
+
 32. **Phase 07B host tests/build/lint and pending physical gate**
     - Branch: `phase-07b-pen-observation` from `phase-07a-protect-checker` (`f6a7524`).
     - Command: `JAVA_HOME=/home/yaazh/.cache/opencode-toolchain/jdk21 ANDROID_HOME=/home/yaazh/.cache/opencode-toolchain/android-sdk ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --no-daemon --console=plain`
@@ -646,7 +653,7 @@ See [docs/pen-observation.md](pen-observation.md) for full colour/geometry/overl
 - **Phase 05 live camera**: rear preview `1440×1080`, analysis `1280×960`, Y-plane stride/rotation path verified with `PageReady`/`DotAccepted` logs; user also tested live drawing and reported occlusion-reset/multi-dot behavior; occlusion/NEEDS_RESET and subpixel jitter fixes built and installed; user chose Option A (strict 4-marker validation, voice framing in Phase 06, 1–2 covered markers never reset). Final live retest pending.
 - **Phase 06 voice/framing**: user tested live across `0.6.0`–`0.6.5`; `0.6.6-phase06` adds concise real-time speech with stale-guidance cancellation, compact redesigned UI, pinch-to-zoom, and shake-tolerant live rectification (`minInliersPerMarker=3`, geometry loss needs 2 frames). Installed and launched on `db67b538` on Dec 18; physical retest of layout, speech timing, zoom/pinch framing, and dot flow pending.
 - **Phase 07A**: no phone attached at verification (`adb devices -l` empty). Debug timing logs are implemented in `0.7.0-phase07a`; 30 s blank-page baseline, `(-1,4)` then `(-2,4)` correction rehearsal, brief 1–2 tag cover, >10 s cover/recovery, automatic recovery/no repeated speech/no false score/no silent rebaseline checks, and actual FPS/p50/p95/gap/reset timing collection remain pending.
-- **Phase 07B**: host debug pen-band observation path implemented in `0.7.1-phase07b` with synthetic tests; no phone attached, so natural-grip live track/update-gap measurement, physical fluorescent-band setup, challenge cases (moving/stationary band, two green objects, disappearance, shadow, rotation, partial marker cover, page slide while covered), stale-position visual check and flag-on/off timing comparison remain pending. No audible guidance implemented or validated.
+- **Phase 07B**: host debug pen-band observation path implemented in `0.7.1-phase07b` with synthetic tests; `0.7.2-phase07b` installed on `db67b538` after live logs exposed ~1.5 s/frame scoring latency and false motion/blur cues during hand drawing. Post-fix actual FPS/p50/p95/gap measurement and live voice retest pending; physical fluorescent-band setup, natural-grip live track/update gap and challenge trials remain pending. No audible guidance implemented or validated.
 
 ### 5.3 User Observations
 
