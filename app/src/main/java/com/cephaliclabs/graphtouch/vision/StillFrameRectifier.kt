@@ -45,6 +45,7 @@ object StillFrameRectifier {
         rotationDegrees: Int = 0,
         mirrorHorizontal: Boolean = false,
         config: RectificationConfig = RectificationConfig(),
+        timingListener: ((RectificationTiming) -> Unit)? = null,
     ): RectificationResult {
         ensureOpenCvReady()?.let { failure ->
             return RectificationResult.Failure(failure)
@@ -76,6 +77,8 @@ object StillFrameRectifier {
 
         val ownedMats = ArrayList<Mat>()
         var pendingCanonical: Mat? = null
+        val timingStartNanos = if (timingListener != null) System.nanoTime() else 0L
+        var markerDetectionNanos = 0L
 
         try {
             val uprightGrayscale = UprightGrayscaleFrame.convert(
@@ -85,7 +88,11 @@ object StillFrameRectifier {
             )
             ownedMats.add(uprightGrayscale)
 
+            val detectionStartNanos = if (timingListener != null) System.nanoTime() else 0L
             val rawDetections = Grid01MarkerDetector.detect(uprightGrayscale, ownedMats)
+            if (timingListener != null) {
+                markerDetectionNanos = System.nanoTime() - detectionStartNanos
+            }
             val expectedDetections = rawDetections.filter { it.id in Grid01.MARKER_IDS }
 
             val countsById = expectedDetections.groupingBy { it.id }.eachCount()
@@ -306,6 +313,14 @@ object StillFrameRectifier {
                 ownedMats[index].release()
             }
             pendingCanonical?.release()
+            if (timingListener != null) {
+                timingListener(
+                    RectificationTiming(
+                        totalNanos = System.nanoTime() - timingStartNanos,
+                        markerDetectionNanos = markerDetectionNanos,
+                    ),
+                )
+            }
         }
     }
 

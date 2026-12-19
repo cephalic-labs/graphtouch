@@ -1,8 +1,9 @@
 # GraphTouch Project Status
 
-**Current Phase**: Phase 04 — Prove Physical Ink Detection + Review Fixes (**Host JVM + physical phone instrumentation + real blank/one-dot physical pair complete; TalkBack/print-scale still pending**)
-**Repository base**: branch `phase-04-ink-detection` from `main` (`a0b72b8`) with Phase 04 changes committed; no pushes made
-**Last updated**: 2026-12-18
+**Current Phase**: Phase 07B — Debug Pen-Band Observation (**Host implementation, synthetic tests, build and lint complete; live natural-grip track/update-gap physical gate and 07A hardware timing gate pending because no authorized phone is attached**)
+**Repository base**: branch `phase-07b-pen-observation` created from `phase-07a-protect-checker` (`f6a7524`), which was based on `phase-06-accessible-voice` (`a655d87`). Local `main` is still at Phase 04 merge `4b34f1c` and does **not** contain Phase 05/06 integration; current Phase 06/07A work was preserved rather than switching to older `main`. No pushes/merges performed.
+**Phase 07 contract**: [docs/phase07-contract.md](phase07-contract.md) · [docs/pen-observation.md](pen-observation.md)
+**Last updated**: 2026-12-19
 
 ---
 
@@ -29,9 +30,38 @@
   - Pure Kotlin `InkDetector.detectNewInk(baseline, later, config)` receives no target; checks quality and registration first; robust bright-pixel illumination normalization; signed/saturating newly-darkened mask; closing across grid lines; physical-unit component/darkness/shape filtering; continuous centroid with `Grid01` classification; results `NoNewInk` / `OneDot` / `Ambiguous` / `Unreadable`.
   - `Isolation`: detector input is only two canonical grayscale pages + config; no pen band, hand location, target, or test sequence.
   - 10 pure-JVM detector tests + full JVM suite pass; 24 phone instrumentation tests (22 executed + 2 optional local-photo skips) cover 2–4 mm dots, axes, edges, outer-border `Outside`, between-cell, blank/existing/identical/three-frame sequences, simultaneous marks, exposure differences, shifted misregistration, blur/broad-change/rejected-shape rejection; optional local real-photo pair test skips when absent.
-- [ ] **Phase 05 — Connect the live camera**
-- [ ] **Phase 06 — Make the exercise usable by ear**
-- [ ] **Phase 07 — Optional hand and pen assistance (only after core works)**
+- [x] **Phase 05 — Connect the live camera** (committed on `phase-05-live-camera`; implementation + synthetic observation streams complete; live camera binding verified on phone; final physical occlusion/sequential-dot retest pending)
+  - Rear CameraX `Preview` + `ImageAnalysis` bound to lifecycle with `KEEP_ONLY_LATEST`, dedicated single-thread analysis executor, stride/crop/rotation-aware Y-plane copy, exactly-once `ImageProxy.close()` in `finally`, owned byte data before processing, shared CameraX `ViewPort`, 1280×960 resolution selection and debug dimension logging.
+  - Pure-Kotlin `LiveSessionController` with states SEARCHING/STABILIZING/READY/CHANGE_OR_OCCLUSION/CLEAR_CANDIDATE/TRACKING_LOST/UNCERTAIN/NEEDS_RESET; baseline freezes, updates once after one stable accepted dot, manual Check now reruns all safety checks, explicit confirmed reset, generation-based stale callback rejection.
+  - Accessibility decision Option A: strict four-marker rectification retained; blind students are not asked to visually verify boxes (fixed stand/jig + voice framing in Phase 06). Hand/pen covering one or two markers is re-acquirable `TRACKING_LOST` and never forces reset.
+  - Live-only `LivePageRegistration` bounded translation reacquisition + `LivePageSmoothing` 3×3 binomial smoothing suppress subpixel rectification/focus false changes while preserving 2–4 mm dots.
+  - 17 new JVM tests (10 session controller, 2 registration, 3 inspection/smoothing, 2 Y-plane copy) — total suite **57 JVM tests passing**.
+- [x] **Phase 06 — Make the exercise usable by ear** (implementation + host JVM tests/lint/APK complete; phone/offline-voice/TalkBack verification pending because device was not attached)
+  - Pure `ExerciseLogic` (guided practice default `(-2,4)` + target ± controls + directions toggle; free Check a point; corrections relative last actual mark; wrong mark keeps exercise active; between/outside/ambiguous never confirm; origin directions spoken once).
+  - `SpokenText` natural English numbers, zero, signs, plurals, movement/origin instructions, one-decimal continuous coordinates; `SpeechController` priority/cancellation/transition-once/global alignment throttle/repeat/pause-resume/unavailable-visible policy; `ExerciseVoiceSession` event coordinator.
+  - `AndroidTextToSpeechOutput` selects only installed offline English voices (`isNetworkConnectionRequired == false`), reports `OfflineVoiceMissing`/`Unavailable`, supports explicit Retry, never falls back to network; manifest adds `<queries>` `TTS_SERVICE` and keeps no `INTERNET`/`ACCESS_NETWORK_STATE`.
+  - `AndroidAccessibleSpeechOutput` routes cues through TalkBack announcements when touch exploration is active and TTS otherwise; live status/voice text avoids duplicate `liveRegion` announcements.
+  - `FramingGuidance` + `AlignmentCuePolicy`: orientation from marker corners, rotated page asks upright before movement, unknown orientation says "Centre the page under the camera.", conservative missing-row/column directional cues only before baseline; after baseline covered markers say clear hand/centre page/no reset needed. Analyzer probes markers on rectification failure; rotated pages never start baseline or accept dots.
+  - `LiveCameraScreen`: visible spoken guidance text, Repeat, Pause/Resume voice, target left/right/up/down, movement directions on/off, Check now, New sheet/Reset baseline confirmation, Retry voice, Back; large high-contrast TalkBack-friendly controls.
+  - 28 new JVM tests (3 SpokenText, 8 ExerciseLogic, 5 SpeechController, 4 ExerciseVoiceSession, 4 AlignmentCuePolicy, 3 FramingGuidance, 1 rotated-page LiveSessionController regression); **85 JVM tests total, 0 failures**. Lint **0 errors, 10 warnings**.
+  - Device/live voice verification blocked during initial implementation because device was not attached; later phone log analysis after a user live test found repeated tracking-loss churn and speech interruption. Fixed in `0.6.1-phase06`: subpixel live alignment (`LivePageRegistration`) suppresses false post-dot `MISREGISTERED_FRAME`; controller debounces transient registration loss (2-frame confirmation, default 8-frame reset threshold) so it does not flap `TrackingLost`; alignment cues speak once per condition until cleared/changed and never interrupt active speech; Pause/Resume moved next to visible voice guidance; wrong-dot feedback now explicitly says to move relative to the mark, place a new dot on the target, and not erase. Device logcat from the user test is recorded below; final physical voice/TalkBack retest remains pending.
+- [x] **Phase 07A — Protect the working checker and measure its speed** (host implementation + synthetic aggregator tests + build/lint complete; physical 30 s baseline/rehearsal and timing measurements pending because no phone was attached)
+  - Standing rules recorded in [docs/phase07-contract.md](phase07-contract.md): offline/privacy-only stack; ink detection never receives target/pen/hand; pen navigation target-free; guidance never emits DotAccepted or updates baseline; four-marker scoring/frozen baseline/one-mark-per-dot/10 s grace/TalkBack preserved; navigation opt-in/debug-only and gated; evidence separated and reported honestly.
+  - Debug-only `LiveFrameTimingAggregator` emits at most one numeric log per second: actual analyzed FPS from analyzed-frame timestamps, processing/entry-to-dispatch/dispatch p50/p95, marker detection/rectification/registration/ink detection p50/p95, inter-result gap p50/p95/max, camera timestamp compatibility counts and delta, camera-to-dispatch latency only when compatible, analyzer-entry latency separately, rectification/registration failure counts and Phase 06 event counts including `resetRequired`/`baselineReset`.
+  - `StillFrameRectifier.rectify` accepts an optional debug timing listener to split marker detection from other rectification stages; `LiveFrameAnalyzer` measures analyzer entry (elapsedRealtime clock), stages, and result dispatch; per-frame debug logging removed in favor of the once-per-second summary. Camera timestamps are checked before subtraction; incompatible timestamps report `cameraToDispatchMs=n/a` and analyzer-entry latency separately.
+  - Isolated timing only; Phase 06 checker/ink engine behavior and thresholds unchanged. Known-good `0.6.6-phase06` APK preserved locally at `app/build/outputs/apk/known-good/GraphTouch-0.6.6-phase06.apk` (SHA-256 `0b251949d2ced15963110168839ec3b509c4ff7d76b7aebd0d2f163d52598329`).
+  - **102 JVM tests pass**, including 3 new `LiveFrameTimingTest` tests for FPS/stage latency/gaps/event counts/window reset, incompatible camera-timestamp fallback, and nearest-rank p50/p95. Lint 0 errors/10 warnings/3 hints. New build: `0.7.0-phase07a`, `versionCode=12`, APK SHA-256 `7a956ae2f833c10bd3a6dab129b7c433dce2025bc17c2b72935872b4ff09b705`.
+  - **Hardware gate pending**: `adb devices -l` reported no attached device at verification time; no physical FPS/p50/p95/gap/reset measurements or 30 s blank-page / `(-1,4) -> (-2,4)` rehearsal were collected. Do not infer FPS from sparse event logs. Phase 07B must not start until the hardware checker baseline gate is met or ownership explicitly accepts continuing with pending hardware evidence.
+- [x] **Phase 07B — See the pen while the hand is present** (host debug-only implementation + synthetic tests complete; no audible guidance; live natural-grip track/update-gap and physical setup gate pending because no phone attached)
+  - Owner instructions in `proceed` request started 07B after 07A host completion; 07A hardware timing gate remains pending and is recorded honestly (no phone measurements invented). Implementation is independent debug-only work behind a default-off flag; checker behavior is unchanged when off.
+  - `camera/ColorSampleFrame.kt`: bounded downsampled RGB copy from existing CameraX `YUV_420_888` planes before single `ImageProxy.close()` in `finally`; respects plane positions/strides/crop/rotation; max 320 samples longest dimension; no full-resolution conversion/extra binding; grayscale Y scoring input untouched.
+  - `camera/GreenBandDetector.kt`: configurable HSV saturated green segmentation, 8-connected components, tiny noise/large-object filtering, multiple plausible bands -> `AMBIGUOUS`; no finger/nib heuristic, reports band centroid only.
+  - `camera/PenObservation.kt` / `PenGeometryCache.kt` / `PenObservationEngine.kt`: target-free `PenObservation` states `MISSING`/`AMBIGUOUS`/`UNCALIBRATED`/`STALE`/`USABLE`; fresh four-tag geometry preferred; cached geometry allowed only during short partial obstruction with >=2 independent visible markers, <=2 mm landmark residual, age <=2 s, explicit age/uncertainty; invalidates on slip/orientation/generation/timestamp/age/reset/restart/zoom/lifecycle; motion consistency jump rejection; non-usable observations never reuse stale location.
+  - `LiveFrameAnalyzer.kt` / `LiveCameraSession.kt`: debug-only default-off pen path runs before ink-analysis early returns/hand veto, emits `onPenObservation` main-thread callback, resets/invalidates cache on reset/restart/zoom/close, adds pen timing to once-per-second debug timing summary.
+  - `ui/LiveCameraScreen.kt`: debug-build-only compact toggle/panel and preview `Canvas` ring overlay showing band image px/page mm, transform source, geometry age/uncertainty, reason and update rate; 1 s no-frame watchdog clears stale visible location. No pen guidance speech/tones.
+  - Tests: **118 JVM tests, 0 failures** (16 new: `ColorSampleFrameTest` 3, `GreenBandDetectorTest` 5, `PenObservationEngineTest` 7, timing pen aggregation 1); lint `0 errors, 10 warnings, 5 hints`; APK `0.7.1-phase07b` (`versionCode=13`), SHA-256 `11ac1d2276b48379a72ec27e41739cd2a2d0ee924e8f342edbc74bf862f566df`.
+  - **Physical gate pending**: no phone attached; natural-grip live track, update gaps, fluorescent-green physical setup, 100 mm scale bar, moving/stationary band, two green objects, disappearance/shadow/rotation/partial-marker-cover/page-slide tests and flag-on/off timing comparison remain unrun. No tip accuracy claimed; 07C not started.
+- [ ] **Phase 07C–07F — Pen nib measurement/feasibility/navigation/feedback (do not start automatically)**
 - [ ] **Phase 08 — Two-phone acceptance test**
 - [ ] **Phase 09 — Fix regressions and freeze APK**
 - [ ] **Phase 10 — Prepare the five submission links**
@@ -47,7 +77,7 @@
 | JDK used | Amazon Corretto `21.0.13.1` (`javac 21.0.13.1`) | Session-local, outside repository |
 | Android SDK used | Platform `36` (rev 2), Build-Tools `36.0.0`, Platform-Tools `37.0.3` | Session-local, outside repository; selected via `ANDROID_HOME`, no `local.properties` in repo |
 | Gradle | Checked-in wrapper uses Gradle `8.13` | Wrapper distribution cached locally from official distribution zip while `services.gradle.org` HEAD check was timing out |
-| Devices | Physical phone `23122PCD1I` (`db67b538`), Android 16 / API 36 attached/authorized; API 30 emulator image was being re-provisioned | Phone passed full synthetic instrumentation `tests="24" failures="0" errors="0" skipped="2"`; real image pair and TalkBack/print checks pending |
+| Devices | Physical phone `23122PCD1I` (`db67b538`), Android 16 / API 36 **not attached** at turn end (`adb devices` empty) | Phone previously passed full synthetic instrumentation `tests="24" failures="0" errors="0" skipped="2"`; Phase 06 voice/TalkBack live checks and physical retests pending |
 
 ### Pinned app dependencies (`gradle/libs.versions.toml`)
 
@@ -123,12 +153,13 @@ The smoke probe generates `DICT_4X4_50` tag `0` into a white quiet-zone canvas a
 - Verified APK permissions after merge: `android.permission.CAMERA` plus AndroidX's signature-level `com.cephaliclabs.graphtouch.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`. No `INTERNET`, no `ACCESS_NETWORK_STATE`.
 - APK scan found no PDFs, no `GraphTouch-Test-Key.pdf` data, and no `assets/` entries.
 
-### Built artifact (rebuilt after Phase 04)
+### Built artifact (rebuilt after Phase 07B performance/speech fix)
 
 - **APK path**: `app/build/outputs/apk/debug/app-debug.apk`
-- **Size**: `206,710,824` bytes
-- **SHA-256**: `9f4c43ba645435c29d8e9516d8bc065779f38821c9810eda2cda26ac62a28119`
-- **Version**: `versionCode = 3`, `versionName = "0.4.0-phase04"`
+- **Size**: `206,844,235` bytes
+- **SHA-256**: `b9c8d710eaa9e01d1c549ed25b97df426accc9806403ea0148bdf6dca3a496e3`
+- **Version**: `versionCode = 14`, `versionName = "0.7.2-phase07b"`
+- **Preserved known-good checker APK**: `app/build/outputs/apk/known-good/GraphTouch-0.6.6-phase06.apk`, size `206,762,311`, SHA-256 `0b251949d2ced15963110168839ec3b509c4ff7d76b7aebd0d2f163d52598329`
 - **Signing**: debug-signed (APK Signature Scheme v2 verified), not a release evaluation APK
 - **AndroidTest APK**: `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`
 - **Permissions verified after rebuild**: only `android.permission.CAMERA` plus AndroidX signature-level `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`; no `INTERNET` or `ACCESS_NETWORK_STATE`; no PDFs/test-key/assets packaged.
@@ -243,6 +274,169 @@ See [docs/ink-detection.md](ink-detection.md) for the full result/config/pipelin
 
 ---
 
+## 4.5 Phase 05 Implementation Summary — Live Camera
+
+See [docs/live-camera.md](live-camera.md) for full binding/controller/accessibility/registration
+specification.
+
+### Production code
+
+- `camera/LiveSessionModels.kt` / `LiveSessionController.kt` — pure Kotlin state machine and
+  timestamped observation/event models (no Android/OpenCV dependencies).
+- `camera/YPlaneFrame.kt` — `OwnedGrayFrame` + `YPlaneFrameCopier` honoring rowStride,
+  pixelStride, cropRect and rotation degrees.
+- `camera/LiveFrameInspection.kt` — canonical-page clarity/foreground/motion inspection with
+  config thresholds in units/mm.
+- `camera/LivePageRegistration.kt` — bounded whole-pixel translation reacquisition from
+  high-frequency grid profiles; persistent unreliable registration drives reset requirement.
+- `camera/LivePageSmoothing.kt` — live-only 3×3 binomial smoothing for subpixel jitter.
+- `camera/LiveFrameAnalyzer.kt` — CameraX `ImageAnalysis.Analyzer`: copy Y plane, close
+  ImageProxy once in finally, rectify frame, inspect, align/smooth, run Phase 04 InkDetector
+  against frozen baseline, feed `LiveSessionController`, update baseline once on PageReady /
+  DotAccepted, log debug dimensions/frame metrics.
+- `camera/LiveCameraSession.kt` — lifecycle-bound rear `Preview` + `ImageAnalysis`, shared
+  `ViewPort`, resolution selection, dedicated analysis executor, CameraX cleanup, reset /
+  Check now / background generation handling.
+- `ui/LiveCameraScreen.kt` — live preview, accessible status/live region, **Check now**,
+  **New sheet / Reset baseline** with confirmation dialog, **Back**; home actions route into
+  live camera after camera permission grant.
+- `ui/GraphTouchApp.kt` — pending permission mode opens live camera on grant; home status
+  updated.
+
+### Option A accessibility decision
+
+- Strict four-marker validation remains (no 3-marker fallback).
+- Blind students are not expected to visually find/check ArUco boxes; framing will be spoken
+  in Phase 06 with a recommended fixed overhead stand/jig.
+- Covering one or two markers with hand/pen is normal `TRACKING_LOST` occlusion: baseline is
+  frozen, scoring suspended, and automatic reacquisition occurs once the full page is visible;
+  it never forces reset. Only persistent clear-page registration failure requires explicit
+  reset (with confirmation explaining existing dots become background).
+- Full local voice framing/correction agent is scheduled for Phase 06 as requested.
+
+### Live device findings fixed
+
+- Initial live phone logs showed repeated false `MISREGISTERED_FRAME`/`BROAD_CHANGE` from
+  subpixel rectification/focus jitter; fixed with bounded translation alignment + identical
+  3×3 smoothing on baseline/candidate.
+- Initial live logs showed hand covering markers caused `NEEDS_RESET` after 3 frames and
+  ignored accepted dots; fixed controller to treat geometry/occlusion loss as re-acquirable
+  `TRACKING_LOST` with a dedicated 12-frame missing-marker regression test.
+
+---
+
+## 4.6 Phase 06 Implementation Summary — Voice Exercise and Framing
+
+See [docs/voice-guidance.md](voice-guidance.md) for full exercise/speech/framing/UI
+specification.
+
+### Production code
+
+- `speech/SpokenText.kt` — natural English numbers, zero, signs, singular/plural squares,
+  movement/origin phrases, one-decimal continuous coordinates.
+- `exercise/ExerciseMode.kt` — added `sessionLabel` ("Guided practice" / "Check a point").
+- `exercise/ExerciseLogic.kt` — pure guided/free exercise state/feedback with default target
+  `(-2,4)`, target adjust clamped to Grid 01, directions toggle, origin directions once,
+  correction relative last actual mark, never confirming between/outside/ambiguous.
+- `speech/SpeechOutput.kt` — `SpeechPriority`, `SpeechEngineStatus` visible states,
+  `SpeechOutput` boundary, `SpeechController` transition-once/cancellation/global alignment
+  throttle/Repeat/Pause/Resume/unavailable-visible policy.
+- `speech/ExerciseVoiceSession.kt` — pure event-to-exercise-to-speech coordinator for live
+  events, controls, framing cues, and restarts/resets.
+- `speech/AndroidTextToSpeechOutput.kt` — local Android TTS adapter selecting only installed
+  offline English voices (`!isNetworkConnectionRequired`), explicit unavailable/
+  offline-voice-missing status, main-thread status callbacks, safe retry/shutdown, no network
+  fallback.
+- `speech/AndroidAccessibleSpeechOutput.kt` — routes announcements through TalkBack when
+  touch exploration is active, otherwise local offline TTS; avoids overlapping speech.
+- `camera/FramingGuidance.kt` — pure orientation from decoded marker corners and conservative
+  `FramingCue` selection (rotated/upright/unknown/missing clean row/column).
+- `speech/AlignmentCuePolicy.kt` — pure alignment/clarity cue policy; before baseline gives
+  framing/clarity cues; after baseline covered markers say clear hand or centre page with no
+  reset needed instead of moving the page.
+- `camera/LiveFrameAnalyzer.kt` / `LiveFrameStatus.kt` / `LiveSessionModels.kt` /
+  `LiveSessionController.kt` — report framing cue/orientation, probe markers on rectification
+  failure, and require upright orientation before baseline capture or dot scoring.
+- `ui/LiveCameraScreen.kt` — integrated voice/exercise session and visible spoken text;
+  large controls for Repeat, Pause/Resume, target left/right/up/down, directions on/off,
+  Check now, New sheet/Reset baseline confirmation, Retry voice, Back; no duplicate live
+  region announcements.
+- `AndroidManifest.xml` — `<queries>` for `android.intent.action.TTS_SERVICE`; no network
+  permissions added.
+- Removed placeholder `speech/SpeechContract.kt`; version bumped to `0.6.0-phase06`
+  (`versionCode = 5`).
+
+### Tests
+
+- Pure JVM: `SpokenTextTest` 3, `ExerciseLogicTest` 8, `SpeechControllerTest` 5,
+  `ExerciseVoiceSessionTest` 4, `AlignmentCuePolicyTest` 4, `FramingGuidanceTest` 3, plus
+  rotated-page regression in `LiveSessionControllerTest` (11 total) — full suite **85 tests,
+  0 failures**.
+
+---
+
+## 4.7 Phase 07A Implementation Summary — Timing & Checker Protection
+
+- Contract/standing rules: [docs/phase07-contract.md](phase07-contract.md).
+- `camera/LiveFrameTiming.kt` (new pure Kotlin):
+  - `LiveFrameTimingSample` captures monotonic entry, marker detection, rectification,
+    registration, ink detection, dispatch start/end, camera timestamp, and failure flags.
+  - `LiveFrameTimingAggregator` emits at most one summary per 1 s window: actual analyzed
+    FPS from analyzed-frame entry span, processing/entry-to-dispatch/dispatch p50/p95,
+    stage p50/p95 for marker detection/rectification/registration/ink detection, inter-result
+    gap p50/p95/max, camera timestamp compatibility counts, compatible camera delta and
+    camera-to-dispatch latency, analyzer-entry latency separately, rectification/registration
+    failure counts, and session event counts (`pageReady`, `dotAccepted`, `uncertain`,
+    `trackingLost`, `resetRequired`, `baselineReset`, `cameraRestarted`, check-now events).
+  - Quantiles use nearest-rank on the sorted window; tested explicitly.
+  - Camera timestamps are subtracted only when positive, not future, and within 5 s of
+    analyzer-entry elapsed-realtime; incompatible timestamps produce `cameraToDispatchMs=n/a`
+    while `entryToDispatchMs` remains reported.
+- `vision/RectificationModels.kt` / `StillFrameRectifier.kt`: optional debug timing listener
+  on `rectify(...)` reports total rectification and marker-detection durations without
+  altering rectification behavior or existing callers.
+- `camera/LiveFrameAnalyzer.kt`: debug-only timing around analyzer entry/copy,
+  marker detection (including failure probe), rectification, registration, ink
+  detection/preparation and result dispatch; emits once-per-second summary via
+  `GraphTouchCamera` log tag; removed sparse per-frame/event debug logs. Existing checker
+  controller, registration, smoothing, ink threshold and session behavior unchanged.
+- `app/src/test/.../camera/LiveFrameTimingTest.kt`: 3 tests — FPS/stage/gap/event aggregation
+  once-per-second and window reset, incompatible camera timestamps fallback to entry
+  latency, nearest-rank quantile method.
+- **No physical timing measurements yet**: phone `db67b538` was not attached
+  (`adb devices -l` empty), so the 30 s blank-page baseline, wrong-dot `(-1,4)` then
+  correction `(-2,4)` rehearsal, 1–2 tag brief cover and >10 s cover tests remain pending
+  hardware gates. Do not report synthetic aggregator results as phone performance.
+
+---
+
+## 4.8 Phase 07B Implementation Summary — Debug Pen-Band Observation
+
+See [docs/pen-observation.md](pen-observation.md) for full colour/geometry/overlay details.
+
+- Target-free debug-only pen-band path, default off; no audible cues/tones; scoring/ink
+  baseline/session controller untouched; flag off performs no colour copy.
+- `ColorSampleFrame.kt`: bounded downsampled RGB from YUV_420_888 respecting buffer
+  positions/strides/crop/rotations; owned copy before single `ImageProxy.close()` in
+  `finally`; longest dimension <=320 samples.
+- `GreenBandDetector.kt`: saturated green HSV component detection; single band usable,
+  multiple plausible bands ambiguous, tiny/large filtered; centroid is band position, not
+  nib/tip.
+- `PenObservation` + `PenGeometryCache` + `PenObservationEngine`: states and reasons,
+  fresh four-tag geometry, cached partial-obstruction geometry only with >=2 independent
+  markers matching within 2 mm and age <=2 s (age/uncertainty reported), slip/orientation/
+  generation/time/zoom/lifecycle invalidation, motion-consistency jump rejection, and no
+  stale location on missing/ambiguous/stale states.
+- Debug UI overlay/panel behind debuggable flag with enable/disable control, band px/page mm,
+  transform/age/uncertainty/reason/update rate, 1 s stale watchdog.
+- Timing log adds pen flag, penMs p50/p95, pen usable gaps and state counts once per second.
+- Host verification: **118 JVM tests, 0 failures**; lint 0 errors/10 warnings/5 hints; APK
+  `0.7.1-phase07b` hash `11ac1d2276b48379a72ec27e41739cd2a2d0ee924e8f342edbc74bf862f566df`.
+- **Physical gate pending**: no device attached; live natural-grip track/update gaps,
+  physical green-band setup and challenge trials not run. No tip accuracy or guidance claim.
+
+---
+
 ## 5. Verification Log
 
 ### 5.1 Host Checks / Tests (Executed)
@@ -344,6 +538,92 @@ See [docs/ink-detection.md](ink-detection.md) for the full result/config/pipelin
     - Outcome: **BUILD SUCCESSFUL**; `tests="1" failures="0" errors="0" skipped="0"`; logcat result: `OneDot` at page `(84.9784, 68.4483)` mm, graph `(-1.0011, 4.0026)`, classification `OnIntersection(-1, 4)`, radial error `0.0560 mm`; candidate area `3.625 mm²`, equivalent diameter `2.148 mm`, bounding `2.0 × 2.25 mm`, aspect `1.125`, fill `0.806`, mean darkening `77.6`, mean normalized later `95.5`.
     - An initially mis-supplied Test Key photograph was recognized and deleted unprocessed; the retaken worksheet pair above produced the result. Local app-storage and temp copies of the photos were deleted after the run; no real captures are in Git or APK.
 
+19. **Phase 05 host JVM tests**
+    - Command: `./gradlew :app:testDebugUnitTest --no-daemon --console=plain`
+    - Outcome: **BUILD SUCCESSFUL**; total **57 JVM tests, 0 failures**: CameraAccessPolicy 9, LiveFrameInspection 3, LivePageRegistration 2, LiveSessionController 10, YPlaneFrame 2, Grid01 16, CanonicalHomography 5, InkDetectorJvm 10.
+    - New synthetic streams cover consecutive stable baseline / elapsed-time non-proof, accept once & duplicate identical frames, flicker/inconsistent candidates, occlusion & stationary hand/pen, ambiguous/unreadable withholding, tracking loss/reacquire/reset, **hand covering markers 12 frames without reset**, reset/camera-restart generation stale callbacks, manual Check now safety, stale/out-of-order/duplicate frames, Y-plane stride/crop, registration alignment, and subpixel-jitter smoothing with dot preservation.
+
+20. **Phase 05 build/lint/package checks**
+    - Command: `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --no-daemon --console=plain`
+    - Outcome: **BUILD SUCCESSFUL**; lint **0 errors, 10 warnings**; APK `versionCode = 4`, `versionName = "0.5.0-phase05"`, size `206,791,282` bytes, SHA-256 `35f78a202f5307120e33f665300cf88e0b580732304ff3dc5b23bc67f6d4eaaa`.
+
+21. **Phase 05 live phone camera observations (partial gate)**
+    - Device `23122PCD1I` (Android 16 / API 36): live CameraX bound rear preview `1440×1080` + analysis `1280×960`, viewPort `11/9`, Y-plane `1280×960 rowStride=1280 pixelStride=1 rotation=90°`; debug logging confirmed actual dimensions.
+    - Live logs observed `PageReady`, `DotAccepted`, status UI and analyzer frames. Logs also exposed two bugs: subpixel rectification/focus jitter produced false `MISREGISTERED_FRAME`/`BROAD_CHANGE` (fixed by bounded `LivePageRegistration` + identical `LivePageSmoothing`), and hand covering corner markers produced `NEEDS_RESET` after 3 frames and silently suppressed later dots (fixed as re-acquirable `TRACKING_LOST`; dedicated regression test added).
+    - Latest APK with all fixes installed on phone; final user retest for sequential dots without reset and one/two covered markers after Option A decision remains pending.
+    - Decision with user: **Option A** — keep strict 4-marker validation, no 3-marker fallback; use fixed stand/jig + full local voice framing in Phase 06; hand/pen covering 1–2 markers must never trigger reset.
+
+22. **Phase 06 host JVM tests**
+    - Command: `JAVA_HOME=<session-jdk21> ANDROID_HOME=<session-android-sdk> ./gradlew :app:testDebugUnitTest --no-daemon --console=plain`
+    - Outcome: **BUILD SUCCESSFUL**; **85 JVM tests, 0 failures**: CameraAccessPolicy 9, FramingGuidance 3, LiveFrameInspection 3, LivePageRegistration 2, LiveSessionController 11, YPlaneFrame 2, ExerciseLogic 8, Grid01 16, AlignmentCuePolicy 4, ExerciseVoiceSession 4, SpeechController 5, SpokenText 3, CanonicalHomography 5, InkDetectorJvm 10.
+    - Test coverage includes natural spoken zero/signs/plurals/decimals, target-origin phrasing, guided wrong-mark correction relative last mark then correct mark, free-mode intersection/between/outside, directions suppression, target ± clamping/restart, priority/cancellation/transition-once, global alignment throttling, Repeat/Pause/Resume, unavailable offline voice visible-without-speaking, live event coordination/restart, rotated-page baseline/acceptance blocking, marker-occlusion/no-reset cues, and framing orientation/directional cues.
+
+23. **Phase 06 build/lint/package checks**
+    - Command: `JAVA_HOME=<session-jdk21> ANDROID_HOME=<session-android-sdk> ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --no-daemon --console=plain`
+    - Outcome: **BUILD SUCCESSFUL**; debug APK rebuilt `versionCode=5`, `versionName=0.6.0-phase06`, size `206,887,429` bytes, SHA-256 `7c43c468df3ed757addc55d2c1403649565d819cfec678619c4ef4cb7b753b46`; lint `0 errors, 10 warnings`.
+    - `aapt2 dump permissions`: only `CAMERA` + AndroidX internal signature permission; no `INTERNET`/`ACCESS_NETWORK_STATE`. `aapt2 dump badging`: version `0.6.0-phase06`, minSdk 26, target/compile 36. `unzip -l`: no PDF/test-key/assets. `apksigner verify`: APK Signature Scheme v2 verified. Worksheet/Test-Key PDF hashes unchanged.
+
+24. **Phase 06 initial device/live voice attempt (blocked)**
+    - Command: `ANDROID_SERIAL=db67b538 adb devices -l`
+    - Outcome: no devices attached (`adb: device 'db67b538' not found`). Initial Phase 06 implementation was therefore verified only on host.
+
+25. **`0.6.5-phase06` pinch-to-zoom implementation**
+    - User feedback: zoom should behave like a camera app via pinch gesture rather than only buttons, with blind-user accessibility in mind.
+    - Added continuous two-finger pinch zoom directly on the live camera preview (`detectTransformGestures` overlay, CameraX `CameraControl.setZoomRatio` with ratio updates); `LiveCameraSession.zoomBy(scaleFactor)` now tracks current/min/max zoom optimistically for smooth pinch gestures, with `zoomIn`/`zoomOut`/`resetZoom` reusing the same path. Kept large **Zoom out / Zoom in / Reset zoom** buttons as TalkBack/one-handed fallback, visible `Camera zoom: N.Nx` status, and preview semantics description `Camera preview. Pinch with two fingers to zoom camera.`; zoom changes re-arm framing guidance.
+    - Outcome: **97 JVM tests, 0 failures**; lint 0 errors, 10 warnings, 3 hints; APK `versionCode=10`, `versionName=0.6.5-phase06`, size `206,778,695` bytes, SHA-256 `664dd094be923d5661adcd4d052537a597ffda2d446d956a48909a2f0b481c3f`; permissions only `CAMERA` + AndroidX internal; hidden Android SDK/JDK toolchain had to be re-provisioned after `/tmp` cleanup. Phone `db67b538` was not attached at install time (`adb devices` empty / waiting for device), so `0.6.5` is built but **not yet installed**; reinstall once phone reconnects.
+
+26. **`0.6.4-phase06` zoom controls, corner-message fix, live rectifier robustness**
+    - Live logs on `0.6.3` (`GraphTouchCamera`) showed repeated rectification failures: `Insufficient inliers: total=14 perMarker={0=4,1=4,2=4,3=2} requiredPerMarker=4` and intermittent `Missing required Grid 01 marker IDs` for different corners, while the page was visible in preview. The old `FramingCue.CentrePage` fallback therefore told the user to centre an already-visible page. User requested camera zoom controls for clearer vision.
+    - Fixes: added accessible **Zoom out / Zoom in / Reset zoom** controls (60+ dp) with visible `Camera zoom: N.Nx` status and `CameraControl.setZoomRatio` with 1.3× steps, zoom-state observation and cleanup in `LiveCameraSession`; changed unknown/partial corner framing cue from "Centre the page under the camera." to `I cannot clearly see all four page corners. Keep the whole page inside the camera view, hold steady, and adjust zoom if needed.`; visibility blocked cue uses the same neutral wording; added live 4-marker detector tuning (subpixel corner refinement, adaptive threshold range, perimeter range) and live-only RANSAC threshold 2.4 mm while keeping strict four-marker validation and still-rectifier defaults.
+    - Outcome: **97 JVM tests, 0 failures**; lint 0 errors, 10 warnings, 3 hints; APK `versionCode=9`, `versionName=0.6.4-phase06`, size `206,762,311` bytes, SHA-256 `7fcf092f1c752ffcde41efddf64a5743f2f427552be9b5c7a2413c67e31817a6`; permissions only `CAMERA` + AndroidX internal; no PDFs/test-key/assets; installed and launched on `db67b538` with fresh logcat for retest.
+
+27. **`0.6.3-phase06` hand-detection/visibility fix after user retest**
+    - User reported `0.6.2-phase06` still waited after drawing, then said the hand was hiding after the hand was removed, and gave no dot feedback.
+    - Root cause: `0.6.2` treated any post-baseline `rectificationFailure` (missing markers with known orientation) as `handActive`, so a page that was not fully visible after the hand left stayed in the 10-second hand-hiding wait forever and dot scoring stayed suspended. UI also suppressed uncertain feedback for a full 10 s even when the hand was no longer covering the page.
+    - Fix: `handActive` now only means `status.largeForeground == true` (known hand/object covering the page, 10 s hint). Missing-marker visibility failure is a separate 4 s `VISIBILITY_BLOCKED` grace with a neutral `I cannot see the whole page. If your hand is clear, centre the page under the camera and keep all four corners visible. No reset is needed.` cue. When markers return, grace resets immediately so the dot is scored without waiting. Uncertain timing remains independent; manual Check now resets its timer and speaks immediately. Added debug logging for rectification failure/orientation/framing cue and voice-grace state for the next live test.
+    - Outcome: **97 JVM tests, 0 failures**; lint 0 errors, 10 warnings; APK `versionCode=8`, `versionName=0.6.3-phase06`, size `206,762,311` bytes, SHA-256 `1f601e5a7140ece1aeb0bd9b4041790a023f698379f07979c5b7d5272c9b0cb8`; installed on `db67b538`, logcat cleared and app launched for retest.
+
+28. **Live phone retest logs and `0.6.2-phase06` hand-grace/alignment fix**
+    - User tested `0.6.1-phase06` live while host watched `adb logcat` (`GraphTouchCamera`). Logs showed accurate accepted dots at `(1.99,-2.97)`, `(-2.01,3.99)`, `(-2.01,-0.97)`, `(-1.00,1.99)`, hand/palm covering page (`largeFg=true`) recovering without reset, and one registration reset around `14:40:14` where raw-profile `corrX` dropped to `~0.5` while sharp.
+    - User requested: keep "centre the page" guidance silent while the hand is drawing; wait up to 10 s for drawing, then say the hand is hiding the page; if the page remains unclear after hand removal, say the page is not clear. User also flagged that blind students cannot reliably count exact grid squares from the origin without live guidance; this is recorded as the next accessibility design issue (pen/pointer live guidance in Phase 07, separate from ink-only measurement).
+    - Fixes: `LivePageRegistration` returns to illumination-resistant dark-line curvature profiles with subpixel correlation/bilinear translation; new pure `LiveInteractionGrace` delays hand/unclear speech (10 s hand hint, 18 s page-after-hand hint, 10 s unclear hint); UI suppresses alignment/framing and uncertain/tracking-lost chatter while hand/occlusion is active, exposes waiting status, resets grace on accepted dot/page ready/reset/restart, and speaks clarity/framing cues only after the hand clears.
+    - Outcome: **96 JVM tests, 0 failures**; lint 0 errors, 10 warnings; APK `versionCode=7`, `versionName=0.6.2-phase06`, size `206,762,311` bytes, SHA-256 `eef5b99241a12df6a97af37e592e596b8a33742ebe27610dc16f56db657ebeb7`; permissions only `CAMERA` + AndroidX internal; no PDFs/test-key/assets; installed on phone `db67b538` (`versionCode=7`, `0.6.2-phase06`). Live retest pending.
+
+29. **Phone logcat from user live test and `0.6.1-phase06` fix verification**
+    - User installed `0.6.0-phase06`, tested live, and reported looping "centre the page" voice, repeated speech with no stop, coordinates read but unclear next action.
+    - Host logcat (`adb logcat -d -s GraphTouchCamera:V`) showed accepted dots at graph `(2.98, 1.99)` and `(-1.00, 3.98)`, followed by alternating `MISREGISTERED_FRAME` / `BROAD_CHANGE` frames and repeated `TrackingLost` events with small shifts such as `(0,1)` corr `(0.979,0.900)`. Root cause: live alignment was integer-only and InkDetector rejected residual subpixel registration; one-frame registration failures emitted repeated safety speech; alignment cues could repeat and interrupt exercise speech.
+    - Fixes: raw-profile subpixel correlation + bilinear translation in `LivePageRegistration`; `LiveSessionConfig.registrationLostConfirmFrames = 2`, default `maxTrackingLostFrames = 8`; controller silent hold on transient registration jitter; one-shot alignment dedupe (`onAlignmentCue`/`onAlignmentClear`); alignment suppressed while `SpeechOutput.isSpeaking` and 5 s post-meaningful gap; TTS `UtteranceProgressListener`; clearer guided wording (`Move ..., then place a new dot on ..., Do not erase your first mark.`); Repeat/Pause/Resume moved below voice guidance card.
+    - Outcome after fixes: **90 JVM tests, 0 failures**; `:app:lintDebug` 0 errors, 10 warnings; debug APK `versionCode=6`, `versionName=0.6.1-phase06`, size `206,762,311` bytes, SHA-256 `08a85ef03447715b027c2fe1a8b873428780f85e752a2e3cb0c5c89bfde262f3`; merged permissions only `CAMERA` + AndroidX internal signature permission; no PDFs/test-key/assets; APK installed successfully on phone `db67b538` (`versionCode=6`, `0.6.1-phase06`). Live voice/behavior retest by user pending.
+
+30. **`0.6.6-phase06` concise real-time UI/speech and shake-tolerant live rectification**
+    - User sent screenshots and feedback: screen looked like a wall of huge cards/paragraphs; speech was story-length and stale after actions completed; page was visibly in the preview yet app said part of page not fully visible and single shakes triggered `Insufficient inliers total=15 perMarker={0=4,1=4,2=3,3=4} requiredPerMarker=4`; zoom should support pinch.
+    - Fixes:
+      - Live-only rectification config allows `minInliersPerMarker=3` and `maxReprojectionErrorMm=3.0` with `ransacReprojectionThresholdMm=2.4` (still requires all 4 marker IDs detected and strict 16-corner homography; still-image defaults unchanged). Controller adds `geometryLostConfirmFrames=2` so a single shake does not emit `TrackingLost`.
+      - Shortened all spoken/exercise/framing cues to real-time phrases (`Ready. Target minus two, four.`, `At minus one, four. Move one square left and draw again.`, `Correct.`, `Dot unclear. Try again or press Check now.`, `Can't see all four corners. Hold steady or adjust zoom.`, `Hand hiding page. Finish your dot, then move your hand clear.`).
+      - Added `SpeechRequest.transient` + `SpeechController.stopTransient()`; framing/visibility/uncertainty/hand prompts are transient and stopped immediately when the condition resolves (hand enters, visibility/state returns ready, zoom changes). Defaults shortened (alignment gap 2 s, repeat 3 s).
+      - Rewrote `LiveCameraScreen` compactly: spoken cue + target at top, Repeat/Pause, preview early with pinch overlay, compact Zoom out/in + `Zoom N.Nx · pinch preview` + Reset, concise status + compact last-dot line, compact target controls/actions, voice status card only shown when voice is not ready; removed verbose raw error/status paragraphs.
+    - Outcome: **99 JVM tests, 0 failures** (`SpeechControllerTest` adds transient-stop regression; `LiveSessionControllerTest` adds single-shake geometry regression); lint 0 errors, 10 warnings, 3 hints; APK `versionCode=11`, `versionName=0.6.6-phase06`, size `206,762,311` bytes, SHA-256 `0b251949d2ced15963110168839ec3b509c4ff7d76b7aebd0d2f163d52598329`; installed and launched on `db67b538` with cleared logcat.
+
+31. **Phase 07A host tests/build/lint and hardware gate**
+    - Branch: `phase-07a-protect-checker` from `phase-06-accessible-voice` (`a655d87`). `main` remains at `4b34f1c` (Phase 04 merge) and is behind Phase 05/06; no switch/merge/reset/stash/push performed.
+    - Command: `JAVA_HOME=/home/yaazh/.cache/opencode-toolchain/jdk21 ANDROID_HOME=/home/yaazh/.cache/opencode-toolchain/android-sdk ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --no-daemon --console=plain`
+    - Outcome: **BUILD SUCCESSFUL**; **102 JVM tests, 0 failures** (including `LiveFrameTimingTest` 3); lint `0 errors, 10 warnings, 3 hints`; debug APK `versionCode=12`, `versionName=0.7.0-phase07a`, size `206,970,030`, SHA-256 `7a956ae2f833c10bd3a6dab129b7c433dce2025bc17c2b72935872b4ff09b705`; permissions only `CAMERA` + AndroidX internal signature permission; no PDFs/test-key/assets in main APK.
+    - Known-good preserved: `app/build/outputs/apk/known-good/GraphTouch-0.6.6-phase06.apk`, SHA-256 `0b251949d2ced15963110168839ec3b509c4ff7d76b7aebd0d2f163d52598329`.
+    - Hardware attempt: `ANDROID_SERIAL=db67b538 adb devices -l` returned no attached device. **No actual analyzed FPS, p50/p95 processing, inter-result gap, camera timestamp delta or reset-count phone measurements were collected; hardware gate pending.** No physical rehearsal run; no speech observations claimed for 07A.
+
+33. **`0.7.2-phase07b` live performance and false "page moving/can't see dot" fix**
+    - User tested `0.7.1-phase07b` live on `db67b538` with phone on a stand; reported frequent "can't see the dot" and "page moving" while mounted.
+    - Actual phone timing log measurements before fix (`GraphTouchCamera`): scoring frames took **~1.40–1.70 s/frame** (`processingMs` p50/p95 1,448/1,468 ms samples; regMs ~490–560 ms; inkMs ~745–880 ms; markerMs ~30–60 ms; penMs ~10 ms with debug tracking on), baseline actual analyzed rate **~0.6 fps** during scoring; rectification-failure frames ~140–180 ms. This is why motion/uncertainty flipped across 1.5 s gaps and speech repeated.
+    - Optimized while preserving checker semantics/results: direct pixel-array access in `LivePageSmoothing`, `LiveFrameInspection`, `LivePageRegistration`, `InkDetector`; 2-pixel profile sampling for registration/ink registration; reusable correlation workspace and fast interior bilinear/integer shifts in `LivePageRegistration`; primitive arrays in illumination fit; early `NoNewInk` return when darkness mask is empty; linear-time sliding-window morphological closing; bulk `Mat` get/put in `OpenCvCanonicalPage` and frame Mat copy; bulk Y-plane copy for `pixelStride==1`.
+    - False-speech fix: after baseline, `motionDetected`/`blurry` no longer trigger immediate "Page moving/Image blurry" cues; they route through the existing writing/clarity grace so transient pen/hand movement stays quiet and a sustained issue gets one neutral unclear prompt after 10 s. Existing 10 s hand grace, phone-mounted stability and scoring withheld gates unchanged.
+    - Host: **119 JVM tests, 0 failures** (includes new alignment-clarity test; all existing ink/registration/observation tests pass unchanged); lint 0 errors/10 warnings/5 hints; APK `versionCode=14`, `versionName=0.7.2-phase07b`, size `206,844,235`, SHA-256 `b9c8d710eaa9e01d1c549ed25b97df426accc9806403ea0148bdf6dca3a496e3`; installed and launched on `db67b538` with cleared logs. Post-fix actual phone timing measurement and live voice retest pending user test.
+
+32. **Phase 07B host tests/build/lint and pending physical gate**
+    - Branch: `phase-07b-pen-observation` from `phase-07a-protect-checker` (`f6a7524`).
+    - Command: `JAVA_HOME=/home/yaazh/.cache/opencode-toolchain/jdk21 ANDROID_HOME=/home/yaazh/.cache/opencode-toolchain/android-sdk ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --no-daemon --console=plain`
+    - Outcome: **BUILD SUCCESSFUL**; **118 JVM tests, 0 failures** (`ColorSampleFrameTest` 3, `GreenBandDetectorTest` 5, `PenObservationEngineTest` 7, `LiveFrameTimingTest` 4, existing 99); lint `0 errors, 10 warnings, 5 hints`; APK `versionCode=13`, `versionName=0.7.1-phase07b`, size `206,827,851`, SHA-256 `11ac1d2276b48379a72ec27e41739cd2a2d0ee924e8f342edbc74bf862f566df`; permissions only `CAMERA` + AndroidX internal signature permission; no PDFs/test-key/assets.
+    - Hardware: `adb devices -l` returned no attached device. No physical pen-band track, update-gap measurement, fluorescent band setup, marker-cover/slide trials or flag-on/off live timing comparison was run. No speech/tone guidance exists in 07B.
+
 ### 5.2 Device Tests
 
 #### Emulator (Executed — API 30 x86_64 AVD)
@@ -370,6 +650,10 @@ See [docs/ink-detection.md](ink-detection.md) for the full result/config/pipelin
 - Device `23122PCD1I` (`db67b538`), Android 16 / API 36; latest APK built and synthetic phone instrumentation suite passed `tests="24" failures="0" errors="0" skipped="2"`.
 - Real physical blank-worksheet + one-dot photo pair passed `LocalRealInkPairTest` (`tests="1" failures="0" errors="0" skipped="0"`): `OneDot` at `(84.9784, 68.4483)` mm, graph `(-1.0011, 4.0026)`, classification `OnIntersection(-1,4)`, radial error `0.0560 mm`. Photos were supplied outside Git, loaded from app-local `ink-pairs/`, and local copies removed afterward.
 - App shell cold launch and home screen were previously verified on this phone; TalkBack on device and physical 100 mm print-bar calibration remain pending.
+- **Phase 05 live camera**: rear preview `1440×1080`, analysis `1280×960`, Y-plane stride/rotation path verified with `PageReady`/`DotAccepted` logs; user also tested live drawing and reported occlusion-reset/multi-dot behavior; occlusion/NEEDS_RESET and subpixel jitter fixes built and installed; user chose Option A (strict 4-marker validation, voice framing in Phase 06, 1–2 covered markers never reset). Final live retest pending.
+- **Phase 06 voice/framing**: user tested live across `0.6.0`–`0.6.5`; `0.6.6-phase06` adds concise real-time speech with stale-guidance cancellation, compact redesigned UI, pinch-to-zoom, and shake-tolerant live rectification (`minInliersPerMarker=3`, geometry loss needs 2 frames). Installed and launched on `db67b538` on Dec 18; physical retest of layout, speech timing, zoom/pinch framing, and dot flow pending.
+- **Phase 07A**: no phone attached at verification (`adb devices -l` empty). Debug timing logs are implemented in `0.7.0-phase07a`; 30 s blank-page baseline, `(-1,4)` then `(-2,4)` correction rehearsal, brief 1–2 tag cover, >10 s cover/recovery, automatic recovery/no repeated speech/no false score/no silent rebaseline checks, and actual FPS/p50/p95/gap/reset timing collection remain pending.
+- **Phase 07B**: host debug pen-band observation path implemented in `0.7.1-phase07b` with synthetic tests; `0.7.2-phase07b` installed on `db67b538` after live logs exposed ~1.5 s/frame scoring latency and false motion/blur cues during hand drawing. Post-fix actual FPS/p50/p95/gap measurement and live voice retest pending; physical fluorescent-band setup, natural-grip live track/update gap and challenge trials remain pending. No audible guidance implemented or validated.
 
 ### 5.3 User Observations
 
@@ -380,6 +664,102 @@ See [docs/ink-detection.md](ink-detection.md) for the full result/config/pipelin
 ---
 
 ## 6. Changed Files
+
+### Phase 07B (branch `phase-07b-pen-observation`)
+
+Created:
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/ColorSampleFrame.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/GreenBandDetector.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/PenObservation.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/PenGeometryCache.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/PenObservationEngine.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/camera/ColorSampleFrameTest.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/camera/GreenBandDetectorTest.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/camera/PenObservationEngineTest.kt`
+- `docs/pen-observation.md`
+
+Modified:
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveFrameAnalyzer.kt` — debug colour copy/pen observation before ink early returns, flag, reset/invalidate hooks, timing integration
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveCameraSession.kt` — pen observation callback, setPenTrackingEnabled, geometry invalidation on zoom/lifecycle
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveFrameTiming.kt` — pen timing/state/gap aggregation
+- `app/src/main/java/com/cephaliclabs/graphtouch/ui/LiveCameraScreen.kt` — debug-only toggle/panel/overlay, stale watchdog
+- `app/src/test/java/com/cephaliclabs/graphtouch/camera/LiveFrameTimingTest.kt` — pen aggregation test
+- `app/build.gradle.kts` — version `0.7.1-phase07b`, `versionCode = 13`
+- `docs/STATUS.md` — Phase 07B record and links
+
+### Phase 07A (branch `phase-07a-protect-checker`)
+
+Created:
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveFrameTiming.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/camera/LiveFrameTimingTest.kt`
+- `docs/phase07-contract.md`
+
+Modified:
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveFrameAnalyzer.kt` — debug timing integration, once-per-second aggregated logs, removal of per-frame debug logs
+- `app/src/main/java/com/cephaliclabs/graphtouch/vision/RectificationModels.kt` — `RectificationTiming`
+- `app/src/main/java/com/cephaliclabs/graphtouch/vision/StillFrameRectifier.kt` — optional timing listener
+- `app/build.gradle.kts` — version `0.7.0-phase07a`, `versionCode = 12`
+- `docs/STATUS.md` — Phase 07A record and contract link
+
+Preserved locally outside Git (ignored build outputs):
+- `app/build/outputs/apk/known-good/GraphTouch-0.6.6-phase06.apk`
+
+### Phase 06 (committed on branch `phase-06-accessible-voice`)
+
+Created:
+- `app/src/main/java/com/cephaliclabs/graphtouch/speech/SpokenText.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/speech/SpeechOutput.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/speech/AndroidTextToSpeechOutput.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/speech/AndroidAccessibleSpeechOutput.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/speech/ExerciseVoiceSession.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/speech/AlignmentCuePolicy.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/exercise/ExerciseLogic.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/FramingGuidance.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/speech/SpokenTextTest.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/speech/SpeechControllerTest.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/speech/ExerciseVoiceSessionTest.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/speech/AlignmentCuePolicyTest.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/exercise/ExerciseLogicTest.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/camera/FramingGuidanceTest.kt`
+- `docs/voice-guidance.md`
+
+Modified:
+- `app/src/main/java/com/cephaliclabs/graphtouch/ui/LiveCameraScreen.kt` — voice/exercise integration and controls
+- `app/src/main/java/com/cephaliclabs/graphtouch/exercise/ExerciseMode.kt` — session labels
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveFrameAnalyzer.kt` — framing cue/orientation reporting and marker probe on rectification failure
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveFrameStatus.kt` — framing cue/orientation fields
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveSessionModels.kt` — orientation in observations/clear predicates
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveSessionController.kt` — upright-orientation gating and reason
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveSessionControllerTest.kt` — rotated-page regression
+- `app/src/main/java/com/cephaliclabs/graphtouch/speech/SpeechContract.kt` — removed placeholder
+- `app/src/main/AndroidManifest.xml` — TTS service queries entry
+- `app/build.gradle.kts` — `versionCode = 5`, `versionName = "0.6.0-phase06"`
+- `README.md`, `docs/STATUS.md`, `docs/live-camera.md`
+
+### Phase 05 (committed on branch `phase-05-live-camera`)
+
+Created:
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveSessionModels.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveSessionController.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveFrameInspection.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LivePageRegistration.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LivePageSmoothing.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/YPlaneFrame.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveFrameStatus.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveFrameAnalyzer.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/LiveCameraSession.kt`
+- `app/src/main/java/com/cephaliclabs/graphtouch/ui/LiveCameraScreen.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/camera/LiveSessionControllerTest.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/camera/LiveFrameInspectionTest.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/camera/LivePageRegistrationTest.kt`
+- `app/src/test/java/com/cephaliclabs/graphtouch/camera/YPlaneFrameTest.kt`
+- `docs/live-camera.md`
+
+Modified:
+- `app/src/main/java/com/cephaliclabs/graphtouch/ui/GraphTouchApp.kt` — live camera navigation after permission
+- `app/src/main/java/com/cephaliclabs/graphtouch/camera/CameraAccessPolicy.kt` — granted message references live camera
+- `app/build.gradle.kts` — `versionCode = 4`, `versionName = "0.5.0-phase05"`
+- `README.md`, `docs/STATUS.md`
 
 ### Phase 04 (committed on branch `phase-04-ink-detection`)
 
@@ -478,18 +858,17 @@ Preserved unmodified:
 
 ## 7. Remaining Blockers & Outstanding Physical Checks
 
-1. **Broader physical validation still pending**: one real blank + one-dot pair passed; multi-dot, lighting/shadow, paper movement, varied ink/pen, and live camera-frame stability still need validation with the live CameraX path in Phase 05.
-2. **TalkBack + physical print checks**: TalkBack hardware walkthrough and 100% print calibration (100 mm scale bar measurement) remain pending.
-3. **Session-local toolchain**: JDK 21 and Android SDK 36 are outside the repository; a fresh machine needs JDK 17+ and Android SDK Platform 36 / Build-Tools 36.0.0 (or deliberate version update).
-4. **Phase 05 camera/stand setup**: overhead stand geometry, lighting, and live camera frames must be validated when CameraX live capture is connected.
+1. **Final live phone retest pending**: verify latest installed APK for sequential blank → dot → second dot without manual reset, and hand covering one/two corner markers auto-reacquiring without reset. Synthetic controller tests pass; live logs already showed camera binding/PageReady/DotAccepted before latest fixes.
+2. **Phase 06 full local voice agent required next**: blind students cannot visually inspect ArUco boxes/preview; implement complete offline TTS + framing/correction cues (per user Option A decision and "perfectly implemented next phase"). A fixed overhead stand/jig is recommended physical aid; no tactile navigation claims on flat paper.
+3. **TalkBack + physical print checks**: TalkBack hardware walkthrough and 100% print calibration (100 mm scale bar measurement) remain pending.
+4. **Session-local toolchain**: JDK 21 and Android SDK 36 are outside the repository; a fresh machine needs JDK 17+ and Android SDK Platform 36 / Build-Tools 36.0.0 (or deliberate version update).
 
 ---
 
 ## 8. Next Step & Next Acceptance Test
 
-- **Next step**: Implement **Phase 05 — Connect the live camera**: bind rear CameraX Preview + ImageAnalysis to lifecycle with `KEEP_ONLY_LATEST`, dedicated analysis executor, exactly-once `ImageProxy` close in `finally`, Y-plane stride/crop/rotation handling with owned copies, resolution selection, shared overlay transform, and bounded frame work.
-- **Next acceptance test (Phase 05 gate)**:
-  - Pure testable session controller with timestamped observations: searching → stable page → clear baseline → ready → change/occlusion → clear candidate → accepted/uncertain → ready; freeze baseline during writing, update once after accepted mark, reject covered/unstable paper, suspend on tracking loss, ignore stale callbacks after reset/background/camera restart.
-  - Synthetic observation stream tests for duplicates, flicker, movement, occlusion, reset, stale callbacks; live blank → miss → correction sequence on the physical phone if possible.
-- **Phase 04 handoff**: `InkDetector` + canonical page conversions + review fixes + 10 JVM detector tests + 9 phone ink instrumentation tests + real physical blank/one-dot pair are complete. Host: **40 JVM tests** pass; physical phone (Android 16): synthetic suite `tests="24" failures="0" errors="0" skipped="2"`; real pair `LocalRealInkPairTest` passed (`OneDot` at `(84.9784, 68.4483)` mm, graph `(-1.0011, 4.0026)`, radial error `0.0560 mm`); lint 0 errors.
-- **Remaining before live camera acceptance**: measure the printed 100 mm scale bar, run TalkBack walkthrough, and validate multi-dot/shadow/lighting/live-frame behavior in Phase 05. Existing APK SHA-256: `9f4c43ba645435c29d8e9516d8bc065779f38821c9810eda2cda26ac62a28119`.
+- **Current handoff (Phase 07B host scope)**:
+  - Branch `phase-07b-pen-observation` from `phase-07a-protect-checker`; host debug-only pen-band observation path implemented; **118 JVM tests pass**; lint 0 errors/10 warnings/5 hints; APK `0.7.1-phase07b` (`versionCode=13`) SHA-256 `11ac1d2276b48379a72ec27e41739cd2a2d0ee924e8f342edbc74bf862f566df`.
+  - Known-good Phase 06 build preserved at `app/build/outputs/apk/known-good/GraphTouch-0.6.6-phase06.apk` SHA-256 `0b251949d2ced15963110168839ec3b509c4ff7d76b7aebd0d2f163d52598329`.
+  - **Hardware gates pending**: no authorized phone attached (`adb devices -l` empty). Connect/unlock `23122PCD1I` (`db67b538`), install `0.7.1-phase07b` without uninstalling/clearing data; collect 07A 30 s baseline/rehearsal/marker-cover timing logs and 07B natural-grip pen-band track/update-gap logs, flag-on vs flag-off timing, and physical challenge trials. Do not claim track/accuracy/tip performance before observing.
+- **Next gate**: Physical 07A checker baseline + 07B live natural-grip track/update-gap gate before Phase 07C. Phase 07C is **not started**. Keep pen tracking debug-only/default-off and preserve existing checker when tracking is off.

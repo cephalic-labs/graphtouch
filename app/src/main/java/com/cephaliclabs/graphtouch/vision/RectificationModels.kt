@@ -23,6 +23,12 @@ data class DetectedMarker(
     }
 }
 
+/** Monotonic debug timing breakdown for one rectification attempt. */
+data class RectificationTiming(
+    val totalNanos: Long,
+    val markerDetectionNanos: Long,
+)
+
 /**
  * Tunable rectification thresholds. Every length threshold is explicitly in page
  * millimetres or image pixels per millimetre; RANSAC and reprojection residuals are

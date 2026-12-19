@@ -13,8 +13,8 @@ android {
         applicationId = "com.cephaliclabs.graphtouch"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.4.0-phase04"
+        versionCode = 14
+        versionName = "0.7.2-phase07b"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

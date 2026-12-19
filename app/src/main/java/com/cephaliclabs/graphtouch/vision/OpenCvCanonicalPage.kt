@@ -19,6 +19,13 @@ object OpenCvCanonicalPage {
         }
 
         val bytes = ByteArray(CanonicalPage.WIDTH_PX * CanonicalPage.HEIGHT_PX)
+        if (mat.isContinuous()) {
+            val read = mat.get(0, 0, bytes)
+            require(read == bytes.size) {
+                "Expected to read ${bytes.size} entries, got $read"
+            }
+            return CanonicalGrayPage(bytes)
+        }
         val row = ByteArray(CanonicalPage.WIDTH_PX)
         for (y in 0 until CanonicalPage.HEIGHT_PX) {
             val read = mat.get(y, 0, row)
@@ -32,8 +39,15 @@ object OpenCvCanonicalPage {
 
     fun toMat(page: CanonicalGrayPage): Mat {
         val mat = Mat(CanonicalPage.HEIGHT_PX, CanonicalPage.WIDTH_PX, CvType.CV_8UC1)
-        val row = ByteArray(CanonicalPage.WIDTH_PX)
         try {
+            if (mat.isContinuous()) {
+                val written = mat.put(0, 0, page.pixels)
+                require(written == page.pixels.size) {
+                    "Expected to write ${page.pixels.size} entries, got $written"
+                }
+                return mat
+            }
+            val row = ByteArray(CanonicalPage.WIDTH_PX)
             for (y in 0 until CanonicalPage.HEIGHT_PX) {
                 System.arraycopy(
                     page.pixels,

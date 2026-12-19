@@ -66,6 +66,8 @@ fun GraphTouchApp() {
         )
     }
     var selectedMode by rememberSaveable { mutableStateOf<ExerciseMode?>(null) }
+    var activeCameraMode by rememberSaveable { mutableStateOf<ExerciseMode?>(null) }
+    var pendingPermissionMode by rememberSaveable { mutableStateOf<ExerciseMode?>(null) }
     var feedbackMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -75,6 +77,10 @@ fun GraphTouchApp() {
         accessState = CameraAccessPolicy.afterPermissionResult(granted)
         if (granted) {
             feedbackMessage = null
+            pendingPermissionMode?.let { mode ->
+                activeCameraMode = mode
+                pendingPermissionMode = null
+            }
         } else if (wasDenied) {
             val message = "Camera permission was denied again."
             val alreadyShown = feedbackMessage == message
@@ -98,6 +104,10 @@ fun GraphTouchApp() {
                 )
                 if (granted) {
                     feedbackMessage = null
+                    pendingPermissionMode?.let { mode ->
+                        activeCameraMode = mode
+                        pendingPermissionMode = null
+                    }
                 }
             }
         }
@@ -116,23 +126,15 @@ fun GraphTouchApp() {
     }
 
     val selectMode: (ExerciseMode) -> Unit = { mode ->
-        val alreadySelected = selectedMode == mode
         selectedMode = mode
         if (context.hasCameraPermission()) {
             accessState = CameraAccessState.GRANTED
-            if (alreadySelected) {
-                val message =
-                    "${mode.title} is already selected. No camera preview or dot detection is active yet."
-                val alreadyShown = feedbackMessage == message
-                feedbackMessage = message
-                if (alreadyShown) {
-                    view.announceStatusMessage(message)
-                }
-            } else {
-                feedbackMessage = null
-            }
+            feedbackMessage = null
+            pendingPermissionMode = null
+            activeCameraMode = mode
         } else {
             feedbackMessage = null
+            pendingPermissionMode = mode
             // Always allow the system request to run again: a dismissed dialog,
             // "Ask every time", and a blocked prompt must not become a dead end.
             permissionLauncher.launch(Manifest.permission.CAMERA)
@@ -159,113 +161,121 @@ fun GraphTouchApp() {
         }
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "GraphTouch",
-                    style = MaterialTheme.typography.headlineLarge,
-                    modifier = Modifier.semantics { heading() },
-                )
-                Text(
-                    text = "Cephalic Labs",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
-
-            Text(
-                text = "Offline worksheet dot checker. Camera permission is requested only when you choose an action.",
-                style = MaterialTheme.typography.bodyLarge,
-            )
-
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(
-                    onClick = { selectMode(ExerciseMode.START_PRACTICE) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 64.dp),
-                ) {
-                    Text(
-                        text = ExerciseMode.START_PRACTICE.title,
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = { selectMode(ExerciseMode.CHECK_A_POINT) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 64.dp),
-                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.onBackground,
-                    ),
-                ) {
-                    Text(
-                        text = ExerciseMode.CHECK_A_POINT.title,
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                }
-
-                if (CameraAccessPolicy.shouldOfferSettingsRecovery(accessState)) {
-                    Button(
-                        onClick = openAppSettings,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 64.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.secondary,
-                            contentColor = MaterialTheme.colorScheme.onSecondary,
-                        ),
-                    ) {
-                        Text(
-                            text = "Open app settings",
-                            style = MaterialTheme.typography.titleLarge,
-                        )
-                    }
-                }
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
+    if (activeCameraMode != null) {
+        LiveCameraScreen(
+            mode = activeCameraMode!!,
+            openCvState = openCvState,
+            onBack = { activeCameraMode = null },
+        )
+    } else {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = MaterialTheme.colorScheme.background,
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Status",
-                        style = MaterialTheme.typography.titleLarge,
+                        text = "GraphTouch",
+                        style = MaterialTheme.typography.headlineLarge,
                         modifier = Modifier.semantics { heading() },
                     )
                     Text(
-                        text = accessStatusText,
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.semantics {
-                            liveRegion = LiveRegionMode.Polite
-                        },
+                        text = "Cephalic Labs",
+                        style = MaterialTheme.typography.titleMedium,
                     )
-                    Text(
-                        text = openCvState.accessibleMessage,
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.semantics {
-                            liveRegion = LiveRegionMode.Polite
-                        },
-                    )
+                }
+
+                Text(
+                    text = "Offline worksheet dot checker. Camera permission is requested only when you choose an action.",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(
+                        onClick = { selectMode(ExerciseMode.START_PRACTICE) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 64.dp),
+                    ) {
+                        Text(
+                            text = ExerciseMode.START_PRACTICE.title,
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = { selectMode(ExerciseMode.CHECK_A_POINT) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 64.dp),
+                        border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.onBackground,
+                        ),
+                    ) {
+                        Text(
+                            text = ExerciseMode.CHECK_A_POINT.title,
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                    }
+
+                    if (CameraAccessPolicy.shouldOfferSettingsRecovery(accessState)) {
+                        Button(
+                            onClick = openAppSettings,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 64.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.secondary,
+                                contentColor = MaterialTheme.colorScheme.onSecondary,
+                            ),
+                        ) {
+                            Text(
+                                text = "Open app settings",
+                                style = MaterialTheme.typography.titleLarge,
+                            )
+                        }
+                    }
+                }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Status",
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        Text(
+                            text = accessStatusText,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.semantics {
+                                liveRegion = LiveRegionMode.Polite
+                            },
+                        )
+                        Text(
+                            text = openCvState.accessibleMessage,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.semantics {
+                                liveRegion = LiveRegionMode.Polite
+                            },
+                        )
+                    }
                 }
             }
         }

@@ -26,6 +26,7 @@ import kotlin.math.sqrt
  */
 object InkDetector {
     private const val PI = 3.14159265358979323846
+    private const val REGISTRATION_SAMPLE_STEP = 2
 
     fun detectNewInk(
         baseline: CanonicalGrayPage,
@@ -88,23 +89,39 @@ object InkDetector {
         val roiHeight = roi.height
         val totalPixels = roiWidth * roiHeight
         val rawMask = BooleanArray(totalPixels)
+        val pageWidth = CanonicalPage.WIDTH_PX
+        val basePixels = baseline.pixels
+        val laterPixels = later.pixels
+        val gain = illumination.gain
+        val offset = illumination.offset
+        val darkeningThreshold = config.darkeningThresholdGray
+        val maxInkGray = config.maxInkPixelNormalizedGray
         var changedPixelCount = 0
+        var maskIndex = 0
         for (ry in 0 until roiHeight) {
-            val y = roi.top + ry
+            val rowOffset = (roi.top + ry) * pageWidth + roi.left
             for (rx in 0 until roiWidth) {
-                val x = roi.left + rx
-                val baselineValue = baseline.pixelAt(x, y).toDouble()
-                val laterValue = later.pixelAt(x, y).toDouble()
-                val normalizedLater = illumination.gain * laterValue + illumination.offset
+                val baselineValue = (basePixels[rowOffset + rx].toInt() and 0xFF).toDouble()
+                val laterValue = (laterPixels[rowOffset + rx].toInt() and 0xFF).toDouble()
+                val normalizedLater = gain * laterValue + offset
                 // Signed, saturating subtraction in the newly-darkened direction only.
-                val darkening = baselineValue - normalizedLater
-                if (darkening >= config.darkeningThresholdGray &&
-                    normalizedLater <= config.maxInkPixelNormalizedGray
+                if (baselineValue - normalizedLater >= darkeningThreshold &&
+                    normalizedLater <= maxInkGray
                 ) {
-                    rawMask[ry * roiWidth + rx] = true
+                    rawMask[maskIndex] = true
                     changedPixelCount++
                 }
+                maskIndex++
             }
+        }
+        if (changedPixelCount == 0) {
+            val diagnostics = illumDiagnostics.copy(
+                changedPixelCount = 0,
+                rawComponentCount = 0,
+                candidates = emptyList(),
+                rejectedRegions = emptyList(),
+            )
+            return InkDetectionResult.NoNewInk(diagnostics)
         }
         val closedMask = binaryClosing(rawMask, roiWidth, roiHeight, config.closingRadiusPx)
         val components = findComponents(
@@ -302,36 +319,46 @@ object InkDetector {
     }
 
     private fun measureQuality(page: CanonicalGrayPage, roi: Roi): ImageQualityMetrics {
+        val width = CanonicalPage.WIDTH_PX
+        val pixels = page.pixels
         var count = 0
-        var sum = 0.0
-        var sumSquares = 0.0
+        var sum = 0L
+        var sumSquares = 0L
         for (y in roi.top until roi.bottom) {
+            val rowOffset = y * width
             for (x in roi.left until roi.right) {
-                val value = page.pixelAt(x, y).toDouble()
+                val value = pixels[rowOffset + x].toInt() and 0xFF
                 sum += value
                 sumSquares += value * value
                 count++
             }
         }
-        val mean = sum / count
-        val variance = max(0.0, sumSquares / count - mean * mean)
+        val mean = sum.toDouble() / count
+        val variance = max(0.0, sumSquares.toDouble() / count - mean * mean)
         val stdDev = sqrt(variance)
 
-        var laplacianSum = 0.0
+        var laplacianSum = 0L
         var laplacianCount = 0
         for (y in roi.top + 1 until roi.bottom - 1) {
+            val rowOffset = y * width
+            val previousRow = rowOffset - width
+            val nextRow = rowOffset + width
             for (x in roi.left + 1 until roi.right - 1) {
-                val centre = page.pixelAt(x, y)
+                val centre = pixels[rowOffset + x].toInt() and 0xFF
                 val laplacian = 4 * centre -
-                    page.pixelAt(x - 1, y) -
-                    page.pixelAt(x + 1, y) -
-                    page.pixelAt(x, y - 1) -
-                    page.pixelAt(x, y + 1)
+                    (pixels[rowOffset + x - 1].toInt() and 0xFF) -
+                    (pixels[rowOffset + x + 1].toInt() and 0xFF) -
+                    (pixels[previousRow + x].toInt() and 0xFF) -
+                    (pixels[nextRow + x].toInt() and 0xFF)
                 laplacianSum += abs(laplacian)
                 laplacianCount++
             }
         }
-        val sharpness = if (laplacianCount > 0) laplacianSum / laplacianCount else 0.0
+        val sharpness = if (laplacianCount > 0) {
+            laplacianSum.toDouble() / laplacianCount
+        } else {
+            0.0
+        }
         return ImageQualityMetrics(
             meanGray = mean,
             stdDevGray = stdDev,
@@ -371,29 +398,38 @@ object InkDetector {
     ): RegistrationCheck {
         // Registration uses high-frequency curvature profiles of thin printed grid lines,
         // not raw mean intensity, so a localized broad shadow does not masquerade as a shift.
+        val width = CanonicalPage.WIDTH_PX
+        val height = CanonicalPage.HEIGHT_PX
+        val basePixels = baseline.pixels
+        val laterPixels = later.pixels
         val columnBaseline = DoubleArray(roi.width)
         val columnLater = DoubleArray(roi.width)
         for (rx in 0 until roi.width) {
             val x = roi.left + rx
             val leftX = max(0, x - 1)
-            val rightX = min(CanonicalPage.WIDTH_PX - 1, x + 1)
-            var sumBase = 0.0
-            var sumLater = 0.0
-            for (ry in 0 until roi.height) {
-                val y = roi.top + ry
+            val rightX = min(width - 1, x + 1)
+            var sumBase = 0L
+            var sumLater = 0L
+            var y = roi.top
+            while (y < roi.bottom) {
+                val rowOffset = y * width
+                val baseCenter = basePixels[rowOffset + x].toInt() and 0xFF
                 sumBase += abs(
-                    2 * baseline.pixelAt(x, y) -
-                        baseline.pixelAt(leftX, y) -
-                        baseline.pixelAt(rightX, y),
+                    2 * baseCenter -
+                        (basePixels[rowOffset + leftX].toInt() and 0xFF) -
+                        (basePixels[rowOffset + rightX].toInt() and 0xFF),
                 )
+                val laterCenter = laterPixels[rowOffset + x].toInt() and 0xFF
                 sumLater += abs(
-                    2 * later.pixelAt(x, y) -
-                        later.pixelAt(leftX, y) -
-                        later.pixelAt(rightX, y),
+                    2 * laterCenter -
+                        (laterPixels[rowOffset + leftX].toInt() and 0xFF) -
+                        (laterPixels[rowOffset + rightX].toInt() and 0xFF),
                 )
+                y += REGISTRATION_SAMPLE_STEP
             }
-            columnBaseline[rx] = sumBase / roi.height
-            columnLater[rx] = sumLater / roi.height
+            val samples = (roi.height + REGISTRATION_SAMPLE_STEP - 1) / REGISTRATION_SAMPLE_STEP
+            columnBaseline[rx] = sumBase.toDouble() / samples
+            columnLater[rx] = sumLater.toDouble() / samples
         }
 
         val rowBaseline = DoubleArray(roi.height)
@@ -401,24 +437,31 @@ object InkDetector {
         for (ry in 0 until roi.height) {
             val y = roi.top + ry
             val topY = max(0, y - 1)
-            val bottomY = min(CanonicalPage.HEIGHT_PX - 1, y + 1)
-            var sumBase = 0.0
-            var sumLater = 0.0
-            for (rx in 0 until roi.width) {
-                val x = roi.left + rx
+            val bottomY = min(height - 1, y + 1)
+            val rowOffset = y * width
+            val topOffset = topY * width
+            val bottomOffset = bottomY * width
+            var sumBase = 0L
+            var sumLater = 0L
+            var x = roi.left
+            while (x < roi.right) {
+                val baseCenter = basePixels[rowOffset + x].toInt() and 0xFF
                 sumBase += abs(
-                    2 * baseline.pixelAt(x, y) -
-                        baseline.pixelAt(x, topY) -
-                        baseline.pixelAt(x, bottomY),
+                    2 * baseCenter -
+                        (basePixels[topOffset + x].toInt() and 0xFF) -
+                        (basePixels[bottomOffset + x].toInt() and 0xFF),
                 )
+                val laterCenter = laterPixels[rowOffset + x].toInt() and 0xFF
                 sumLater += abs(
-                    2 * later.pixelAt(x, y) -
-                        later.pixelAt(x, topY) -
-                        later.pixelAt(x, bottomY),
+                    2 * laterCenter -
+                        (laterPixels[topOffset + x].toInt() and 0xFF) -
+                        (laterPixels[bottomOffset + x].toInt() and 0xFF),
                 )
+                x += REGISTRATION_SAMPLE_STEP
             }
-            rowBaseline[ry] = sumBase / roi.width
-            rowLater[ry] = sumLater / roi.width
+            val samples = (roi.width + REGISTRATION_SAMPLE_STEP - 1) / REGISTRATION_SAMPLE_STEP
+            rowBaseline[ry] = sumBase.toDouble() / samples
+            rowLater[ry] = sumLater.toDouble() / samples
         }
 
         val bestX = findBestShift(columnBaseline, columnLater, config.maxRegistrationSearchPx)
@@ -488,25 +531,33 @@ object InkDetector {
             1,
             sqrt(totalPixels.toDouble() / config.illuminationMaxSamples).toInt(),
         )
-        val baseSamples = ArrayList<Double>(config.illuminationMaxSamples)
-        val laterSamples = ArrayList<Double>(config.illuminationMaxSamples)
+        val columns = (roi.width + stride - 1) / stride
+        val rows = (roi.height + stride - 1) / stride
+        val maxSamples = columns * rows
+        val baseSamples = DoubleArray(maxSamples)
+        val laterSamples = DoubleArray(maxSamples)
+        val pageWidth = CanonicalPage.WIDTH_PX
+        val basePixels = baseline.pixels
+        val laterPixels = later.pixels
+        var sampleCount = 0
         var y = roi.top
         while (y < roi.bottom) {
+            val rowOffset = y * pageWidth
             var x = roi.left
             while (x < roi.right) {
-                val base = baseline.pixelAt(x, y).toDouble()
-                val laterValue = later.pixelAt(x, y).toDouble()
+                val base = (basePixels[rowOffset + x].toInt() and 0xFF).toDouble()
+                val laterValue = (laterPixels[rowOffset + x].toInt() and 0xFF).toDouble()
                 if (base >= config.illuminationFitMinGray &&
                     laterValue >= config.illuminationFitMinGray
                 ) {
-                    baseSamples.add(base)
-                    laterSamples.add(laterValue)
+                    baseSamples[sampleCount] = base
+                    laterSamples[sampleCount] = laterValue
+                    sampleCount++
                 }
                 x += stride
             }
             y += stride
         }
-        val sampleCount = baseSamples.size
         if (sampleCount == 0) return null
 
         var sumBase = 0.0
@@ -646,33 +697,45 @@ object InkDetector {
         val horizontal = BooleanArray(width * height)
         for (y in 0 until height) {
             val rowOffset = y * width
+            var count = 0
+            val initialEnd = min(width - 1, radius)
+            for (x in 0..initialEnd) {
+                if (mask[rowOffset + x]) count++
+            }
             for (x in 0 until width) {
-                var any = false
-                val from = max(0, x - radius)
-                val to = min(width - 1, x + radius)
-                for (xx in from..to) {
-                    if (mask[rowOffset + xx]) {
-                        any = true
-                        break
-                    }
-                }
-                horizontal[rowOffset + x] = any
+                horizontal[rowOffset + x] = count > 0
+                val remove = x - radius
+                if (remove >= 0 && mask[rowOffset + remove]) count--
+                val add = x + radius + 1
+                if (add < width && mask[rowOffset + add]) count++
             }
         }
         val output = BooleanArray(width * height)
+        val columnCounts = IntArray(width)
+        for (yy in 0..min(height - 1, radius)) {
+            val rowOffset = yy * width
+            for (x in 0 until width) {
+                if (horizontal[rowOffset + x]) columnCounts[x]++
+            }
+        }
         for (y in 0 until height) {
-            val from = max(0, y - radius)
-            val to = min(height - 1, y + radius)
             val rowOffset = y * width
             for (x in 0 until width) {
-                var any = false
-                for (yy in from..to) {
-                    if (horizontal[yy * width + x]) {
-                        any = true
-                        break
-                    }
+                output[rowOffset + x] = columnCounts[x] > 0
+            }
+            val remove = y - radius
+            if (remove >= 0) {
+                val removeOffset = remove * width
+                for (x in 0 until width) {
+                    if (horizontal[removeOffset + x]) columnCounts[x]--
                 }
-                output[rowOffset + x] = any
+            }
+            val add = y + radius + 1
+            if (add < height) {
+                val addOffset = add * width
+                for (x in 0 until width) {
+                    if (horizontal[addOffset + x]) columnCounts[x]++
+                }
             }
         }
         return output
@@ -687,33 +750,51 @@ object InkDetector {
         val horizontal = BooleanArray(width * height)
         for (y in 0 until height) {
             val rowOffset = y * width
+            var count = 0
+            val initialEnd = min(width - 1, radius)
+            for (x in 0..initialEnd) {
+                if (mask[rowOffset + x]) count++
+            }
             for (x in 0 until width) {
-                var all = true
-                val from = max(0, x - radius)
-                val to = min(width - 1, x + radius)
-                for (xx in from..to) {
-                    if (!mask[rowOffset + xx]) {
-                        all = false
-                        break
-                    }
-                }
-                horizontal[rowOffset + x] = all
+                val windowEnd = min(width - 1, x + radius)
+                val windowStart = max(0, x - radius)
+                val windowSize = windowEnd - windowStart + 1
+                horizontal[rowOffset + x] = count == windowSize
+                val remove = x - radius
+                if (remove >= 0 && mask[rowOffset + remove]) count--
+                val add = x + radius + 1
+                if (add < width && mask[rowOffset + add]) count++
             }
         }
         val output = BooleanArray(width * height)
-        for (y in 0 until height) {
-            val from = max(0, y - radius)
-            val to = min(height - 1, y + radius)
-            val rowOffset = y * width
+        val columnCounts = IntArray(width)
+        for (yy in 0..min(height - 1, radius)) {
+            val rowOffset = yy * width
             for (x in 0 until width) {
-                var all = true
-                for (yy in from..to) {
-                    if (!horizontal[yy * width + x]) {
-                        all = false
-                        break
-                    }
+                if (horizontal[rowOffset + x]) columnCounts[x]++
+            }
+        }
+        for (y in 0 until height) {
+            val rowOffset = y * width
+            val windowEnd = min(height - 1, y + radius)
+            val windowStart = max(0, y - radius)
+            val windowSize = windowEnd - windowStart + 1
+            for (x in 0 until width) {
+                output[rowOffset + x] = columnCounts[x] == windowSize
+            }
+            val remove = y - radius
+            if (remove >= 0) {
+                val removeOffset = remove * width
+                for (x in 0 until width) {
+                    if (horizontal[removeOffset + x]) columnCounts[x]--
                 }
-                output[rowOffset + x] = all
+            }
+            val add = y + radius + 1
+            if (add < height) {
+                val addOffset = add * width
+                for (x in 0 until width) {
+                    if (horizontal[addOffset + x]) columnCounts[x]++
+                }
             }
         }
         return output
@@ -733,6 +814,11 @@ object InkDetector {
         val components = ArrayList<ComponentStats>()
         val neighbourDx = intArrayOf(-1, 0, 1, -1, 1, -1, 0, 1)
         val neighbourDy = intArrayOf(-1, -1, -1, 0, 0, 1, 1, 1)
+        val pageWidth = CanonicalPage.WIDTH_PX
+        val basePixels = baseline.pixels
+        val laterPixels = later.pixels
+        val gain = illumination.gain
+        val offset = illumination.offset
 
         for (start in 0 until width * height) {
             if (!mask[start] || visited[start]) continue
@@ -757,9 +843,10 @@ object InkDetector {
                 val ry = index / width
                 val pageX = roi.left + rx
                 val pageY = roi.top + ry
-                val baseValue = baseline.pixelAt(pageX, pageY).toDouble()
-                val laterValue = later.pixelAt(pageX, pageY).toDouble()
-                val normalizedLater = illumination.gain * laterValue + illumination.offset
+                val pageIndex = pageY * pageWidth + pageX
+                val baseValue = (basePixels[pageIndex].toInt() and 0xFF).toDouble()
+                val laterValue = (laterPixels[pageIndex].toInt() and 0xFF).toDouble()
+                val normalizedLater = gain * laterValue + offset
 
                 area++
                 sumX += rx
