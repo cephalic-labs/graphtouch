@@ -13,14 +13,19 @@ android {
         applicationId = "com.cephaliclabs.graphtouch"
         minSdk = 26
         targetSdk = 36
-        versionCode = 14
-        versionName = "0.7.2-phase07b"
+        versionCode = 15
+        versionName = "0.8.0-rc1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // For a known ARM64 phone omit the other three native OpenCV builds.
+        if (providers.gradleProperty("arm64Only").orNull == "true") {
+            ndk { abiFilters += "arm64-v8a" }
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -48,6 +53,12 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+}
+
+// Only legacy worksheet code uses OpenCV. R8 removes that unreachable code from
+// the paper coach release; retain the native runtime for debug and instrumentation.
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    variant.packaging.jniLibs.excludes.add("**/libopencv_java5.so")
 }
 
 dependencies {

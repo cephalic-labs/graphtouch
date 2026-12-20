@@ -1,11 +1,29 @@
 # GraphTouch
 
 **GraphTouch by Cephalic Labs** is an offline Android prototype for blind and low-vision
-students checking physical ink dots plotted on a printed A4 graph worksheet. A rear camera on
-a stand looks down at the page, checks that the sheet is framed and clear, reads the newly
-added ink dot, and speaks feedback with local Android TextToSpeech.
+students. This branch opens directly into ordinary-paper drawing lessons. The earlier Grid 01 checker remains in source, outside the current launch flow.
 
-The current milestone is **Phase 06 — make the exercise usable by ear**. Phases 01–04
+## Ordinary paper (experimental, initial camera trial completed)
+
+For an ARM64 phone, `./gradlew :app:assembleDebug -Parm64Only=true` builds a smaller APK that includes only ARM64 native libraries. Omit `-Parm64Only=true` for the universal APK. Both write to `app/build/outputs/apk/debug/app-debug.apk`.
+
+1. Put a light, rectangular sheet on a darker uncluttered surface in even light. Mount the rear camera straight overhead with the top of the phone pointing away from you. Keep the phone and paper fixed. Wrap a small bright green band as close as possible to the tip of a dark pen. Remove other green objects.
+2. Enter a polynomial such as `y=2x^2-1` (powers 1–5, decimal coefficients, no multiplication sign) or points such as `1,2; 2,3`. Equations sample visible integer X values. The lesson plots dots; it does not interpolate a curve. Enter sheet dimensions in millimetres (A4 default) and the distance per unit. A camera alone cannot establish the physical size of an arbitrary sheet. The origin is the centre. On graph paper, match the scale manually; existing axes and grid alignment are not detected.
+3. Choose whether to draw axes. Use the buttons or tap **Answer by voice** and say “yes” or “no” on Android 12+ devices with on-device recognition available. Only this optional action needs microphone access. Install offline English speech data in advance.
+4. Clear your hand and pen briefly. The live rear preview shows the candidate area in yellow, the selected area in green and the band with a cyan ring. If a full sheet cannot be measured promptly, the app selects a clear interior area. In **Visible area · graph units** mode, the origin is the selected area's centre and distances are relative to that area. Physical scale and preprinted grid alignment are unknown. Ensure the selected area is on paper and keep both paper and mount fixed. An unmarked surface can move without detection.
+5. Hold the pen upright with the tape facing the camera, hovering just above the paper. The cyan ring shows the detected band. The yellow dot is the goal. Follow one direction at a time. “Right” means move right; “Right slowly” means slow down; “Nudge right” means make a tiny move. Use **Repeat guidance** when needed. The first dot near the top left estimates the offset between tape and nib. Keep your grip, height and tilt consistent.
+6. At “Dot now. Then lift.” make a solid 2–3 mm dot. Take your time. The app stops steering until it reads ink or you choose to retry. Lift your hand and pen clear of the drawing area. If no ink is visible, darken the dot. **Guide me to this dot again** resumes steering without changing the reference image. **Retry mark · keep ink and reframe** takes a new reference after the paper is clear and preserves the current step.
+7. If selected, draw X from left to right and Y from bottom to top before plotting the origin and points. Each mark is checked against independently measured ink. Leave missed marks in place. Leaving the lesson or backgrounding the app ends the session.
+
+The camera processes images in memory. Full-sheet mode uses a four-corner projection, with provisional 4 mm thresholds for the movement prompt and ink agreement. These are decision thresholds, not demonstrated accuracy. Visible-area mode uses proportional thresholds. Shadows, faint marks, heavy existing lines, paper motion or an obscured band can prevent a reading. Physical accuracy validation is pending.
+
+### Release candidate
+
+`./gradlew :app:assembleRelease :app:bundleRelease :app:lintRelease` builds the optimized ordinary-paper app. The release excludes the legacy worksheet OpenCV runtime, which is retained for debug instrumentation. Restore it before exposing any worksheet screens in release. Distribution requires signing with the owner's key and accessibility, accuracy and performance acceptance trials.
+
+## Printed worksheet mode
+
+Phases 01–04
 provide the offline shell, Grid 01 geometry, still-frame rectification, and target-free ink
 detection; Phase 05 binds rear CameraX Preview + ImageAnalysis, copies Y-plane frames safely,
 and adds the pure-Kotlin live session controller with stability/occlusion/registration

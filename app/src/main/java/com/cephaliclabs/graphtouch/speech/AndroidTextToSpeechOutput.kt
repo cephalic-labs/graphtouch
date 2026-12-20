@@ -27,6 +27,8 @@ class AndroidTextToSpeechOutput(
     private var speaking = false
     @Volatile
     private var speakingSinceNanos = 0L
+    @Volatile
+    private var currentId: String? = null
 
     @Volatile
     override var status: SpeechEngineStatus = SpeechEngineStatus.Initializing
@@ -42,6 +44,7 @@ class AndroidTextToSpeechOutput(
     }
 
     private fun markNotSpeaking() {
+        currentId = null
         speaking = false
         speakingSinceNanos = 0L
     }
@@ -125,24 +128,29 @@ class AndroidTextToSpeechOutput(
         engine.setOnUtteranceProgressListener(
             object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
-                    if (!closed) markSpeaking()
+                    mainHandler.post { if (!closed && currentId != null && currentId == utteranceId) markSpeaking() }
+                }
+
+                // QUEUE_FLUSH may deliver the old cue's stop after the new one starts.
+                private fun finished(id: String?) {
+                    mainHandler.post { if (currentId == id) markNotSpeaking() }
                 }
 
                 override fun onDone(utteranceId: String?) {
-                    markNotSpeaking()
+                    finished(utteranceId)
                 }
 
                 @Suppress("OVERRIDE_DEPRECATION")
                 override fun onError(utteranceId: String?) {
-                    markNotSpeaking()
+                    finished(utteranceId)
                 }
 
                 override fun onError(utteranceId: String?, errorCode: Int) {
-                    markNotSpeaking()
+                    finished(utteranceId)
                 }
 
                 override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                    markNotSpeaking()
+                    finished(utteranceId)
                 }
             },
         )
@@ -166,6 +174,7 @@ class AndroidTextToSpeechOutput(
         return try {
             val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
             if (result == TextToSpeech.SUCCESS) {
+                currentId = utteranceId
                 markSpeaking()
                 true
             } else {

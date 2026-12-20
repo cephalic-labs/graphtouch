@@ -17,7 +17,7 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             GraphTouchTheme {
-                GraphTouchApp()
+                CoachScreen { finish() }
             }
         }
     }
